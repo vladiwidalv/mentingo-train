@@ -815,21 +815,17 @@
       "submit": "Crear práctica",
       "suggestions": {
         "title": "Empieza con un ejemplo",
-        "feedback": {
-          "label": "Dar comentarios",
-          "value": "Quiero practicar cómo dar comentarios constructivos a un compañero cuyo trabajo no cumplió un plazo importante."
+        "delayedOrder": {
+          "label": "Un cliente exige un reembolso por un pedido atrasado",
+          "value": "Un cliente solicita un reembolso porque su pedido se ha retrasado. Compró una cafetera para regalarla en un cumpleaños. Le prometieron la entrega en dos o tres días, pero ya han pasado seis y el paquete sigue sin llegar. Está molesto, exige un reembolso inmediato y un descuento adicional, y amenaza con dejar una reseña negativa. El paquete está en manos del transportista y probablemente llegue mañana, pero no puedo garantizar el plazo de entrega ni ofrecer más de un 10 % de descuento. Quiero calmar al cliente, evitar promesas que no pueda cumplir y ofrecer una solución razonable."
         },
-        "boundary": {
-          "label": "Marcar un límite",
-          "value": "Quiero practicar cómo marcar un límite claro cuando un compañero me pide trabajo urgente fuera de mis prioridades actuales."
+        "orderMistake": {
+          "label": "Me equivoqué en el pedido de un cliente",
+          "value": "Introduje 120 paquetes de filtros de aire acondicionado en lugar de 20. El equipo del almacén ya ha preparado el pedido en palés para su recogida hoy. Si sale, el cliente recibirá 100 paquetes de más y tendremos que organizar una devolución. No sé si detener el envío, contactar primero con el almacén, avisar a mi responsable o informar al cliente."
         },
-        "explanation": {
-          "label": "Explicar una decisión",
-          "value": "Quiero practicar cómo explicar una decisión difícil a alguien que no está de acuerdo."
-        },
-        "request": {
-          "label": "Hacer una petición",
-          "value": "Quiero practicar cómo pedir apoyo a mi responsable cuando la carga de trabajo es demasiado alta."
+        "sensitiveData": {
+          "label": "Un cliente me pide datos que no debo compartir",
+          "value": "Un cliente habitual de empresa me ha dado el nombre de la compañía y el número de pedido. Me pide la dirección de entrega y el teléfono de la persona que hizo el pedido. Dice que necesita contactar con ella urgentemente, pero no figura como contacto del pedido y no puedo verificar que trabaje en la empresa. Insiste en que son compañeros de trabajo y necesita los datos de inmediato. Quiero ayudarle sin revelar datos personales de forma indebida."
         }
       },
       "steps": {

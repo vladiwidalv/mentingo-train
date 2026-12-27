@@ -815,21 +815,17 @@
       "submit": "Créer la pratique",
       "suggestions": {
         "title": "Commencez par un exemple",
-        "feedback": {
-          "label": "Donner un retour",
-          "value": "Je veux m'entraîner à donner un retour constructif à un collègue qui n'a pas respecté un délai important."
+        "delayedOrder": {
+          "label": "Un client exige un remboursement pour une commande en retard",
+          "value": "Un client réclame un remboursement car sa commande est en retard. Il a commandé une machine à café pour un anniversaire. La livraison était prévue sous deux à trois jours, mais six jours se sont écoulés et le colis n’est toujours pas arrivé. Le client, mécontent, exige un remboursement immédiat et une remise supplémentaire. Il menace de laisser un avis négatif. Le transporteur devrait livrer le colis demain, mais je ne peux ni garantir le délai ni accorder plus de 10 % de remise. Je veux apaiser la situation, éviter de faire des promesses intenables et proposer une solution raisonnable."
         },
-        "boundary": {
-          "label": "Poser une limite",
-          "value": "Je veux m'entraîner à poser une limite claire lorsqu'un collègue me demande de prendre en charge une tâche urgente hors de mes priorités actuelles."
+        "orderMistake": {
+          "label": "J’ai fait une erreur dans la commande d’un client",
+          "value": "J’ai saisi 120 lots de filtres de climatisation au lieu de 20. L’équipe de l’entrepôt a déjà préparé la commande sur des palettes pour un enlèvement aujourd’hui. Si elle part, le client recevra 100 lots de trop et nous devrons organiser un retour. Je ne sais pas s’il faut bloquer l’envoi, contacter d’abord l’entrepôt, prévenir mon responsable ou informer le client."
         },
-        "explanation": {
-          "label": "Expliquer une décision",
-          "value": "Je veux m'entraîner à expliquer une décision difficile à quelqu'un qui n'est pas d'accord."
-        },
-        "request": {
-          "label": "Faire une demande",
-          "value": "Je veux m'entraîner à demander de l'aide à mon responsable quand ma charge de travail devient trop lourde."
+        "sensitiveData": {
+          "label": "Un client me demande des données confidentielles",
+          "value": "Un client professionnel habituel m’a donné le nom de son entreprise et le numéro de commande. Il me demande l’adresse de livraison et le numéro de téléphone de la personne qui a passé la commande. Il dit devoir la joindre de toute urgence, mais il ne figure pas parmi les contacts de la commande et je ne peux pas vérifier qu’il travaille pour cette entreprise. Il insiste en disant qu’ils sont collègues et qu’il lui faut ces informations immédiatement. Je veux l’aider tout en protégeant les données personnelles."
         }
       },
       "steps": {
@@ -1030,7 +1026,7 @@
     },
     "details": {
       "imageCrop": "PNG, JPG/JPEG, WEBP ou SVG (max. {{maxSize}})",
-      "video": "MP4, MOV/QT, WEBM ou OGG (max. 5 Go)",
+      "video": "MP4, MOV/QT, WEBM ou OGG (max. {{maxSize}})",
       "presentation": "PPTX ou ODP (max. {{maxSize}})"
     },
     "processing": {
@@ -5313,7 +5309,7 @@
       "invalidFileType": "Le fichier est invalide ou son format n’est pas pris en charge.",
       "missingTenantContext": "Contexte de locataire manquant pour le téléchargement de fichiers",
       "presentationFileTooLarge": "La présentation est trop volumineuse. Importez un fichier de {{size}} {{unit}} maximum.",
-      "audioFileTooLarge": "Le fichier audio est trop volumineux. Importez un fichier audio de 200 Mo maximum.",
+      "audioFileTooLarge": "Le fichier audio est trop volumineux. Importez un fichier audio de {{size}} {{unit}} maximum.",
       "rangeNotSatisfiable": "La plage d'octets demandée n'est pas disponible.",
       "fileTooLarge": "Le fichier est trop volumineux. La taille maximale est de {{maxSize}}.",
       "uploadTooLarge": "Le fichier est trop volumineux pour être téléversé.",
@@ -6729,11 +6725,11 @@
       "uploadImage": "Télécharger une nouvelle image principale",
       "dropImage": "Déposez l'image principale ici",
       "browse": "ou cliquez pour parcourir",
-      "imageLimit": "PNG, JPG jusqu'à 10 Mo",
+      "imageLimit": "PNG, JPG jusqu'à {{maxSize}}",
       "imageRecommendation": "Recommandé : 1920 x 820 px (21:9)",
       "trailer": "Bande-annonce du cours (facultatif)",
       "dropVideo": "Déposez la bande-annonce ici",
-      "videoLimit": "MP4, MOV jusqu'à 50 Mo",
+      "videoLimit": "MP4, MOV jusqu'à {{maxSize}}",
       "videoRecommendation": "Recommandé : 30 à 90 secondes",
       "save": "Télécharger les médias"
     },

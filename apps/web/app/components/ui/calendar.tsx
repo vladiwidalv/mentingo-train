@@ -140,7 +140,6 @@ function Calendar({
       nav_button_previous: "order-1",
       nav_button_next: "order-3",
       table: "w-full border-collapse",
-      head_row: "flex",
       head_row: "flex pb-mds-8",
       head_cell:
         "flex-1 text-center font-mds-display text-xs font-semibold uppercase tracking-[var(--mds-text-label-tracking)] text-mds-text-muted",

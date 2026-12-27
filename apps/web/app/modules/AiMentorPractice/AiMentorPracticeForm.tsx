@@ -13,22 +13,8 @@ import { useLanguageStore } from "~/modules/Dashboard/Settings/Language/Language
 
 import { AI_MENTOR_PRACTICE_HANDLES } from "../../../e2e/data/ai-mentor-practice/handles";
 
+import { PRACTICE_SCENARIO_MAX_LENGTH, PRACTICE_SUGGESTIONS } from "./aiMentorPractice.constants";
 import { createPracticeFormSchema, type PracticeFormValues } from "./aiMentorPractice.schema";
-
-const PRACTICE_SUGGESTIONS = [
-  {
-    label: "aiMentorPractice.form.suggestions.delayedOrder.label",
-    value: "aiMentorPractice.form.suggestions.delayedOrder.value",
-  },
-  {
-    label: "aiMentorPractice.form.suggestions.orderMistake.label",
-    value: "aiMentorPractice.form.suggestions.orderMistake.value",
-  },
-  {
-    label: "aiMentorPractice.form.suggestions.sensitiveData.label",
-    value: "aiMentorPractice.form.suggestions.sensitiveData.value",
-  },
-] as const;
 
 export function AiMentorPracticeForm() {
   const { t } = useTranslation();
@@ -73,7 +59,7 @@ export function AiMentorPracticeForm() {
               label={t("aiMentorPractice.form.scenario")}
               placeholder={t("aiMentorPractice.form.scenarioPlaceholder")}
               required
-              maxLength={3000}
+              maxLength={PRACTICE_SCENARIO_MAX_LENGTH}
               className="mt-2 h-48 border-neutral-200 bg-white px-3 py-3 text-base leading-relaxed text-neutral-950 shadow-none placeholder:text-neutral-500"
             />
             <div className="mb-6 rounded-lg p-4">
@@ -83,19 +69,19 @@ export function AiMentorPracticeForm() {
               <div className="grid min-w-0 max-w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {PRACTICE_SUGGESTIONS.map((suggestion) => (
                   <Button
-                    key={suggestion.label}
+                    key={suggestion.labelKey}
                     type="button"
                     variant="outline"
                     size="sm"
                     className="box-border min-w-0 justify-center px-4 text-center"
                     onClick={() =>
-                      form.setValue("scenario", t(suggestion.value), {
+                      form.setValue("scenario", t(suggestion.valueKey), {
                         shouldDirty: true,
                         shouldValidate: true,
                       })
                     }
                   >
-                    <span className="block w-full truncate">{t(suggestion.label)}</span>
+                    <span className="block w-full truncate">{t(suggestion.labelKey)}</span>
                   </Button>
                 ))}
               </div>

@@ -13,6 +13,7 @@ type VoiceTextComposerProps = {
   ariaLabel?: string;
   onFocusChange?: (focused: boolean) => void;
   maxRows?: number;
+  maxLength?: number;
 };
 
 export function VoiceTextComposer({
@@ -26,6 +27,7 @@ export function VoiceTextComposer({
   ariaLabel,
   onFocusChange,
   maxRows = 4,
+  maxLength,
 }: VoiceTextComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const shouldReduceMotion = useReducedMotion();
@@ -85,6 +87,7 @@ export function VoiceTextComposer({
               data-testid={inputTestId}
               ref={textareaRef}
               value={input}
+              maxLength={maxLength}
               aria-label={ariaLabel}
               onChange={(event) => onInputChange(event.target.value)}
               onFocus={() => onFocusChange?.(true)}

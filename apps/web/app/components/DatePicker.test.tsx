@@ -9,6 +9,22 @@ import { DatePicker } from "./DatePicker";
 const dayCell = (day: number) => screen.getByRole("gridcell", { name: String(day) });
 
 describe("DatePicker", () => {
+  it("shows all weekday headers and lets the user pick a day by keyboard", async () => {
+    const onChange = vi.fn();
+
+    renderWith().render(
+      <DatePicker label="Date" placeholder="Pick a date" value="2026-03-15" onChange={onChange} />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Date" }));
+
+    expect(screen.getAllByRole("columnheader")).toHaveLength(7);
+    dayCell(15).focus();
+    await userEvent.keyboard("{ArrowRight}{Enter}");
+
+    expect(onChange).toHaveBeenCalledWith("2026-03-16");
+  });
+
   it("disables days outside the allowed range and returns the picked day", async () => {
     const onChange = vi.fn();
 

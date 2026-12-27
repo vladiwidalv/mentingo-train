@@ -37,7 +37,12 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
-import { PRACTICE_VOICE_ENTRY_STATE } from "~/modules/AiMentorPractice/aiMentorPractice.constants";
+import {
+  PRACTICE_SCENARIO_MAX_LENGTH,
+  PRACTICE_SUGGESTIONS,
+  PRACTICE_VOICE_ENTRY_STATE,
+} from "~/modules/AiMentorPractice/aiMentorPractice.constants";
+import { createPracticeFormSchema } from "~/modules/AiMentorPractice/aiMentorPractice.schema";
 import { AiMentorPracticeMessages } from "~/modules/AiMentorPractice/components/AiMentorPracticeMessages";
 import { createAiMentorChatTransport } from "~/modules/Courses/Lesson/AiMentorLesson/aiMentorChatTransport";
 import { LessonComposerCenterContent } from "~/modules/Courses/Lesson/AiMentorLesson/components/LessonComposerCenterContent";
@@ -58,21 +63,6 @@ import { DASHBOARD_WIDGET_REGISTRY } from "../widgetRegistry";
 import type { GetThreadMessagesResponse } from "~/api/generated-api";
 import type { DashboardWidgetSize } from "~/modules/Dashboard/Home/types";
 
-const PRACTICE_SUGGESTIONS = [
-  {
-    labelKey: "aiMentorPractice.form.suggestions.delayedOrder.label",
-    valueKey: "aiMentorPractice.form.suggestions.delayedOrder.value",
-  },
-  {
-    labelKey: "aiMentorPractice.form.suggestions.orderMistake.label",
-    valueKey: "aiMentorPractice.form.suggestions.orderMistake.value",
-  },
-  {
-    labelKey: "aiMentorPractice.form.suggestions.sensitiveData.label",
-    valueKey: "aiMentorPractice.form.suggestions.sensitiveData.value",
-  },
-] as const;
-
 type ScenarioComposerProps = {
   compact: boolean;
   currentPlaceholder: string;
@@ -80,7 +70,7 @@ type ScenarioComposerProps = {
   isPending: boolean;
   onFocusChange: (focused: boolean) => void;
   onScenarioChange: (value: string) => void;
-  onSubmit: () => void;
+  onSubmit: (value: string) => void;
   scenario: string;
   maxRows?: number;
 };
@@ -97,6 +87,12 @@ function ScenarioComposer({
   maxRows,
 }: ScenarioComposerProps) {
   const { t } = useTranslation();
+  const schema = useMemo(() => createPracticeFormSchema(t("common.validation.required")), [t]);
+  const result = schema.safeParse({ scenario });
+
+  const submitScenario = () => {
+    if (result.success && !isPending) onSubmit(result.data.scenario);
+  };
 
   return (
     <form
@@ -106,7 +102,7 @@ function ScenarioComposer({
       )}
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit();
+        submitScenario();
       }}
     >
       <div className="grid min-h-0 min-w-0 grid-cols-[2rem_minmax(0,1fr)_2rem_2rem] items-end gap-2">
@@ -153,11 +149,12 @@ function ScenarioComposer({
           currentPlaceholder={currentPlaceholder}
           voiceLevel={0}
           onInputChange={onScenarioChange}
-          onSubmit={onSubmit}
+          onSubmit={submitScenario}
           onFocusChange={onFocusChange}
           inputTestId={inputTestId}
           ariaLabel={t("aiMentorPractice.form.scenario")}
           maxRows={maxRows}
+          maxLength={PRACTICE_SCENARIO_MAX_LENGTH}
         />
 
         <AiChatGuidance />
@@ -165,7 +162,7 @@ function ScenarioComposer({
           type="submit"
           size="icon"
           className="size-8 rounded-lg"
-          disabled={!scenario.trim() || isPending}
+          disabled={!result.success || isPending}
           data-testid={AI_MENTOR_PRACTICE_HANDLES.SUBMIT_BUTTON}
           aria-label={t("aiMentorPractice.form.submit")}
         >
@@ -316,10 +313,7 @@ export function WidgetStudentAiMentorPractice({
     });
   }, [messages, shouldReduceMotion]);
 
-  const handleCreate = async () => {
-    const value = scenario.trim();
-
-    if (!value || isCreating) return;
+  const handleCreate = async (value: string) => {
     await createPractice({ scenario: value, language });
     setScenario("");
   };
@@ -381,7 +375,7 @@ export function WidgetStudentAiMentorPractice({
               scenario={scenario}
               onScenarioChange={setScenario}
               onFocusChange={setIsScenarioFocused}
-              onSubmit={() => void handleCreate()}
+              onSubmit={(value) => void handleCreate(value)}
               maxRows={scenarioMaxRows}
             />
           </div>
@@ -464,13 +458,14 @@ export function WidgetStudentAiMentorPractice({
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Badge
-                  variant="secondary"
-                  className="uppercase"
+                <div
+                  className="shrink-0"
                   data-testid={AI_MENTOR_PRACTICE_HANDLES.WIDGET_BETA_BADGE}
                 >
-                  Beta
-                </Badge>
+                  <Badge variant="secondary" className="uppercase">
+                    Beta
+                  </Badge>
+                </div>
               </TooltipTrigger>
               <TooltipContent side="bottom">{t("studentLessonView.tooltip.beta")}</TooltipContent>
             </Tooltip>
