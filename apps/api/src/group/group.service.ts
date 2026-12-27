@@ -465,6 +465,7 @@ export class GroupService {
     const db = options.db ?? this.db;
 
     await db.transaction(async (trx) => {
+      await this.groupMembershipAssignmentRepository.lockUsersForMembershipChange([userId], trx);
       const { groupIdsToAssign, groupIdsToRemove } = await this.replaceUserGroupAssignments(
         groupIds,
         userId,
@@ -498,6 +499,10 @@ export class GroupService {
     const db = options.db ?? this.db;
 
     await db.transaction(async (trx) => {
+      await this.groupMembershipAssignmentRepository.lockUsersForMembershipChange(
+        assignments.map(({ userId }) => userId),
+        trx,
+      );
       const changes = await processInBatches(
         assignments,
         async ({ userId, groupIds }) => ({
@@ -667,34 +672,34 @@ export class GroupService {
 
     if (canManageUsers) return;
 
-    if (groupIdsToRemove.length) {
-      await trx
-        .update(studentCourses)
-        .set({
-          status: COURSE_ENROLLMENT.NOT_ENROLLED,
-          enrolledAt: null,
-          enrolledByGroupId: null,
-        })
-        .where(
-          and(
-            eq(studentCourses.studentId, userId),
-            inArray(studentCourses.enrolledByGroupId, groupIdsToRemove),
-          ),
-        );
-    }
-
-    await Promise.all(
-      groupIdsToAssign.map((groupId) => this.enrollUserToCoursesInGroup(groupId, userId, trx)),
+    await this.groupMembershipAssignmentRepository.reconcileRemovedGroupEnrollments(
+      userId,
+      groupIdsToRemove,
+      trx,
     );
+
+    // Two newly assigned groups may grant the same course. Let the next group see the
+    // enrollment created by the previous one rather than initializing progress twice.
+    for (const groupId of groupIdsToAssign) {
+      await this.enrollUserToCoursesInGroup(groupId, userId, trx);
+    }
   }
 
   async syncUserGroupMembershipEnrollments(updates: BulkAssignUsersToGroupsUpdate[]) {
-    await processInBatches(
-      updates,
-      async ({ userId, groupIdsToAssign, groupIdsToRemove }) =>
-        this.syncUserGroupEnrollment(userId, groupIdsToAssign, groupIdsToRemove, this.db),
-      { batchSize: GROUP_ENROLLMENT_EVENT_BATCH_SIZE },
-    );
+    if (!updates.length) return;
+
+    await this.db.transaction(async (trx) => {
+      await this.groupMembershipAssignmentRepository.lockUsersForMembershipChange(
+        updates.map(({ userId }) => userId),
+        trx,
+      );
+      await processInBatches(
+        updates,
+        async ({ userId, groupIdsToAssign, groupIdsToRemove }) =>
+          this.syncUserGroupEnrollment(userId, groupIdsToAssign, groupIdsToRemove, trx),
+        { batchSize: GROUP_ENROLLMENT_EVENT_BATCH_SIZE },
+      );
+    });
   }
 
   private getFiltersConditions(filters: GroupKeywordFilterBody, language?: SupportedLanguages) {
@@ -784,7 +789,8 @@ export class GroupService {
     const groupCoursesList = await trx
       .select({ courseId: groupCourses.courseId })
       .from(groupCourses)
-      .where(eq(groupCourses.groupId, groupId));
+      .innerJoin(groupUsers, eq(groupUsers.groupId, groupCourses.groupId))
+      .where(and(eq(groupCourses.groupId, groupId), eq(groupUsers.userId, userId)));
 
     if (groupCoursesList.length === 0) return;
     const groupCourseIds = groupCoursesList.map(({ courseId }) => courseId);

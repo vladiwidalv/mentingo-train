@@ -1,10 +1,18 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { COURSE_ENROLLMENT } from "@repo/shared";
+import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 
 import { DatabasePg } from "src/common";
 import { LocalizationService } from "src/localization/localization.service";
 import { DB } from "src/storage/db/db.providers";
-import { groupUsers, groups, settings, users } from "src/storage/schema";
+import {
+  groupCourses,
+  groupUsers,
+  groups,
+  settings,
+  studentCourses,
+  users,
+} from "src/storage/schema";
 
 import type { SupportedLanguages } from "@repo/shared";
 import type { UUIDType } from "src/common";
@@ -16,6 +24,67 @@ export class GroupMembershipAssignmentRepository {
     @Inject(DB) private readonly db: DatabasePg,
     private readonly localizationService: LocalizationService,
   ) {}
+
+  /** Serialize replacements and delayed outbox reconciliation in a stable order. */
+  async lockUsersForMembershipChange(userIds: UUIDType[], trx: DatabasePg) {
+    if (!userIds.length) return;
+
+    await trx
+      .select({ id: users.id })
+      .from(users)
+      .where(inArray(users.id, userIds))
+      .orderBy(users.id)
+      .for("no key update");
+  }
+
+  async reconcileRemovedGroupEnrollments(
+    userId: UUIDType,
+    removedGroupIds: UUIDType[],
+    trx: DatabasePg,
+  ) {
+    if (!removedGroupIds.length) return;
+
+    // A delayed bulk event may describe a group the learner has already rejoined.
+    const currentGroupIds = trx
+      .select({ id: groupUsers.groupId })
+      .from(groupUsers)
+      .where(eq(groupUsers.userId, userId));
+
+    const affectedEnrollments = and(
+      eq(studentCourses.studentId, userId),
+      eq(studentCourses.status, COURSE_ENROLLMENT.ENROLLED),
+      inArray(studentCourses.enrolledByGroupId, removedGroupIds),
+      notInArray(studentCourses.enrolledByGroupId, currentGroupIds),
+    );
+
+    // Prefer the oldest remaining membership. Transfer the source in place so the original
+    // enrollment date and progress survive even when adding and removing groups together.
+    await trx.execute(sql`
+      WITH replacements AS (
+        SELECT ${studentCourses.id}, (
+          SELECT ${groupUsers.groupId}
+          FROM ${groupUsers}
+          JOIN ${groupCourses} ON ${groupCourses.groupId} = ${groupUsers.groupId}
+          WHERE ${groupUsers.userId} = ${studentCourses.studentId}
+            AND ${groupCourses.courseId} = ${studentCourses.courseId}
+          ORDER BY ${groupUsers.createdAt}, ${groupUsers.groupId}
+          LIMIT 1
+        ) AS group_id
+        FROM ${studentCourses}
+        WHERE ${affectedEnrollments}
+        FOR UPDATE
+      )
+      UPDATE ${studentCourses}
+      SET enrolled_by_group_id = replacements.group_id,
+          status = CASE WHEN replacements.group_id IS NULL
+            THEN ${COURSE_ENROLLMENT.NOT_ENROLLED} ELSE ${studentCourses.status} END,
+          enrolled_at = CASE WHEN replacements.group_id IS NOT NULL
+            THEN ${studentCourses.enrolledAt} END,
+          updated_at = CURRENT_TIMESTAMP
+      FROM replacements
+      WHERE ${studentCourses.id} = replacements.id
+    `);
+  }
 
   findUserWithGroupMemberships(userId: UUIDType, trx: DatabasePg = this.db) {
     return trx

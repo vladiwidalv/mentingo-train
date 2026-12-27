@@ -2,6 +2,8 @@ import { faker } from "@faker-js/faker";
 import {
   CALENDAR_EVENT_SOURCE_TYPES,
   COURSE_ENROLLMENT,
+  COURSE_PROGRESS_STATUSES,
+  PERMISSIONS,
   SUPPORTED_LANGUAGES,
   SYSTEM_ROLE_SLUGS,
 } from "@repo/shared";
@@ -9,6 +11,7 @@ import { and, eq } from "drizzle-orm";
 import request from "supertest";
 import { match } from "ts-pattern";
 
+import { BULK_ASSIGN_USERS_TO_GROUPS_SOURCES } from "src/group/types/group-membership-assignment.types";
 import { DB, DB_ADMIN } from "src/storage/db/db.providers";
 import { calendarEvents, groupCourses, studentCourses } from "src/storage/schema";
 
@@ -36,6 +39,7 @@ import type { GroupRequestRejection } from "./course-group-enrollment.scenarios"
 import type { CalendarEventTestResponse } from "./types/calendar-event-test.types";
 import type { INestApplication } from "@nestjs/common";
 import type { DatabasePg, UUIDType } from "src/common";
+import type { GroupService } from "src/group/group.service";
 import type { SignedInUser } from "test/helpers/course-enrollment";
 
 export const COURSE_GROUP_ENROLLMENT_TABLES: Parameters<typeof truncateTables>[1] = [
@@ -364,6 +368,185 @@ describe("Course group enrollment (e2e)", () => {
         secondMember: [courseDueDateEvent(course.id, group.id)],
         outsider: [],
       });
+    });
+  });
+
+  describe("changing the learner's group memberships", () => {
+    let groupService: GroupService;
+
+    beforeAll(async () => {
+      // Resolve the service after AppModule has initialized its circular dependencies.
+      const { GroupService: groupServiceToken } = await import("src/group/group.service");
+      groupService = app.get(groupServiceToken);
+    });
+
+    const arrangeMemberships = async () => {
+      const admin = await helpers.arrangeSignedInUser(SYSTEM_ROLE_SLUGS.ADMIN);
+      const student = await helpers.arrangeUser(SYSTEM_ROLE_SLUGS.STUDENT);
+      const course = await arrangeCourse(admin.user.id);
+      const first = await helpers.arrangeGroupWithMembers([student.id]);
+      const second = await helpers.arrangeGroupWithMembers([student.id]);
+      const enrollment = await runInTenant(async () => {
+        await db.insert(groupCourses).values([
+          { courseId: course.id, groupId: first.id },
+          { courseId: course.id, groupId: second.id },
+        ]);
+        return createStudentCourseFactory(db).create({
+          studentId: student.id,
+          courseId: course.id,
+          enrolledByGroupId: first.id,
+          enrolledAt: "2025-01-01T10:00:00.000Z",
+          completedAt: "2025-01-05T10:00:00.000Z",
+          progress: COURSE_PROGRESS_STATUSES.COMPLETED,
+        });
+      });
+
+      const setGroups = (groupIds: UUIDType[]) =>
+        request(app.getHttpServer())
+          .post(`/api/group/set?userId=${student.id}`)
+          .send(groupIds)
+          .set("Cookie", admin.cookies)
+          .expect(201);
+      const readEnrollment = () =>
+        runInTenant(async () => {
+          const [current] = await db
+            .select()
+            .from(studentCourses)
+            .where(eq(studentCourses.id, enrollment.id));
+          return current;
+        });
+
+      return { admin, student, course, first, second, enrollment, readEnrollment, setGroups };
+    };
+
+    it("transfers only the source and unenrolls only after the last path disappears", async () => {
+      const { admin, student, first, second, enrollment, readEnrollment, setGroups } =
+        await arrangeMemberships();
+      const directCourse = await arrangeCourse(admin.user.id);
+      await arrangeDirectEnrollments([student.id], directCourse.id);
+      const direct = await helpers.findStudentEnrollment(student.id, directCourse.id);
+
+      await setGroups([second.id]);
+      expect(await readEnrollment()).toMatchObject({
+        ...enrollment,
+        enrolledByGroupId: second.id,
+        updatedAt: expect.any(String),
+      });
+
+      await setGroups([first.id, second.id]);
+      expect((await readEnrollment()).enrolledByGroupId).toBe(second.id);
+      await setGroups([first.id]);
+      expect(await readEnrollment()).toMatchObject({
+        enrolledByGroupId: first.id,
+        enrolledAt: enrollment.enrolledAt,
+        status: COURSE_ENROLLMENT.ENROLLED,
+      });
+
+      await setGroups([]);
+      expect(await readEnrollment()).toMatchObject({
+        enrolledByGroupId: null,
+        enrolledAt: null,
+        status: COURSE_ENROLLMENT.NOT_ENROLLED,
+        progress: COURSE_PROGRESS_STATUSES.COMPLETED,
+      });
+      expect(await helpers.findStudentEnrollment(student.id, directCourse.id)).toEqual(direct);
+    });
+
+    it("keeps the original enrollment date when switching to a new group in one edit", async () => {
+      const { course, enrollment, readEnrollment, setGroups } = await arrangeMemberships();
+      const replacement = await helpers.arrangeGroupWithMembers([]);
+      await runInTenant(async () => {
+        await db.insert(groupCourses).values({ courseId: course.id, groupId: replacement.id });
+      });
+
+      await setGroups([replacement.id]);
+      expect(await readEnrollment()).toMatchObject({
+        enrolledByGroupId: replacement.id,
+        enrolledAt: enrollment.enrolledAt,
+        completedAt: enrollment.completedAt,
+        status: COURSE_ENROLLMENT.ENROLLED,
+      });
+    });
+
+    it("resolves each affected course independently when group assignments only partly overlap", async () => {
+      const { admin, student, first, second, readEnrollment, setGroups } =
+        await arrangeMemberships();
+      const separateCourse = await arrangeCourse(admin.user.id);
+      await enrollGroups(admin.cookies, separateCourse.id, [optionalAssignment(first.id)]);
+
+      await setGroups([second.id]);
+
+      expect(await readEnrollment()).toMatchObject({
+        status: COURSE_ENROLLMENT.ENROLLED,
+        enrolledByGroupId: second.id,
+      });
+      expect(await helpers.findStudentEnrollment(student.id, separateCourse.id)).toMatchObject({
+        status: COURSE_ENROLLMENT.NOT_ENROLLED,
+        enrolledByGroupId: null,
+        enrolledAt: null,
+      });
+    });
+
+    it("initializes progress once when joining two groups that grant the same course", async () => {
+      const { student, first, second, course, setGroups } = await arrangeMemberships();
+      await setGroups([]);
+      await setGroups([first.id, second.id]);
+
+      expect(await helpers.findStudentEnrollment(student.id, course.id)).toMatchObject({
+        status: COURSE_ENROLLMENT.ENROLLED,
+        enrolledByGroupId: first.id,
+      });
+      const progress = await helpers.findStudentCourseProgress(student.id, course.id);
+      expect(progress.chapterProgress).toHaveLength(1);
+      expect(progress.lessonProgress).toHaveLength(1);
+    });
+
+    it.each(Object.values(BULK_ASSIGN_USERS_TO_GROUPS_SOURCES))(
+      "keeps the remaining enrollment after a %s event",
+      async (source) => {
+        const { admin, student, second, enrollment, readEnrollment } = await arrangeMemberships();
+        await runInTenant(() =>
+          groupService.changeUsersGroups([{ userId: student.id, groupIds: [second.id] }], {
+            source,
+            actor: {
+              userId: admin.user.id,
+              tenantId: admin.user.tenantId,
+              email: admin.user.email,
+              roleSlugs: [SYSTEM_ROLE_SLUGS.ADMIN],
+              permissions: Object.values(PERMISSIONS),
+            },
+          }),
+        );
+
+        const current = await waitForOutbox(
+          app,
+          readEnrollment,
+          (row) => row.enrolledByGroupId === second.id,
+        );
+        expect(current).toMatchObject({
+          enrolledAt: enrollment.enrolledAt,
+          completedAt: enrollment.completedAt,
+          status: COURSE_ENROLLMENT.ENROLLED,
+        });
+      },
+    );
+
+    it("ignores stale membership changes when a later edit has already committed", async () => {
+      const { student, first, second, enrollment, readEnrollment, setGroups } =
+        await arrangeMemberships();
+      await setGroups([first.id]);
+      const replay = () =>
+        runInTenant(() =>
+          groupService.syncUserGroupMembershipEnrollments([
+            { userId: student.id, groupIdsToRemove: [first.id], groupIdsToAssign: [second.id] },
+          ]),
+        );
+
+      await replay();
+      expect(await readEnrollment()).toEqual(enrollment);
+      await setGroups([]);
+      await replay();
+      expect((await readEnrollment()).status).toBe(COURSE_ENROLLMENT.NOT_ENROLLED);
     });
   });
 

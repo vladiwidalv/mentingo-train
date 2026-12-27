@@ -50,6 +50,13 @@ function setup(inserted = [{ groupId }]) {
   const localizationService = {
     getLocalizedSqlField: jest.fn(() => "Nowi pracownicy"),
   } as unknown as LocalizationService;
+  const groupMembershipAssignmentRepository = new GroupMembershipAssignmentRepository(
+    trx as unknown as DatabasePg,
+    localizationService,
+  );
+  jest
+    .spyOn(groupMembershipAssignmentRepository, "lockUsersForMembershipChange")
+    .mockResolvedValue();
   const service = new GroupService(
     trx as unknown as DatabasePg,
     {} as CourseService,
@@ -58,7 +65,7 @@ function setup(inserted = [{ groupId }]) {
       getUserAccess: jest.fn(async () => ({ permissions: [PERMISSIONS.USER_MANAGE] })),
     } as unknown as PermissionsService,
     localizationService,
-    new GroupMembershipAssignmentRepository(trx as unknown as DatabasePg, localizationService),
+    groupMembershipAssignmentRepository,
     {
       findDirectoryManagedGroupIdsForUser: jest.fn(async () => []),
     } as unknown as GroupDirectoryMembershipRepository,
