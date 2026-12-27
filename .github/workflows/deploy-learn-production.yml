@@ -1,12 +1,11 @@
 name: Deploy Learn (Production)
 
 on:
-  push:
-    branches:
-      - 'staging'
+  workflow_dispatch:
 
 jobs:
   deploy_api:
+    if: github.repository == 'Selleo/mentingo'
     runs-on: ubuntu-latest
     environment:
       name: learn-production
@@ -206,6 +205,7 @@ jobs:
           wait-for-service-stability: true
 
   deploy_ui:
+    if: github.repository == 'Selleo/mentingo'
     runs-on: ubuntu-latest
     environment:
       name: learn-production

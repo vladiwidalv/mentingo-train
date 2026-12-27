@@ -39,6 +39,14 @@ on:
       - "*"
     paths:
       - apps/api/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - turbo.json
+      - .tool-versions
+      - api.Dockerfile
+      - .github/workflows/pr-backend-ci.yml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

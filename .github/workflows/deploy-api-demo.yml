@@ -8,6 +8,7 @@ on:
 
 jobs:
   build-api:
+    if: github.repository == 'Selleo/mentingo'
     runs-on: ubuntu-latest
     environment:
       name: demo

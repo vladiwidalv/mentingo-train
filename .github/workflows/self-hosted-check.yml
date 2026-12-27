@@ -1,0 +1,61 @@
+name: Self-hosted installation checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/self-hosted-check.yml
+      - .dockerignore
+      - '*.Dockerfile'
+      - deploy/self-hosted/**
+      - apps/api/src/seed/**
+      - apps/api/src/app-startup.service.ts
+      - apps/api/src/common/configuration/database.ts
+      - apps/api/entrypoint.sh
+      - scripts/setup-env*.mjs
+      - setup.sh
+      - turbo.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Validate setup and isolated Compose projects
+        run: |
+          bash -n setup.sh
+          sh -n apps/api/entrypoint.sh
+          bash -n deploy/self-hosted/run.sh
+          bash -n deploy/self-hosted/smoke.sh
+          node --test scripts/setup-env.test.mjs deploy/self-hosted/config.test.mjs
+  smoke:
+    needs: config
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Build and verify the disposable test deployment
+        run: |
+          node deploy/self-hosted/init.mjs test
+          bash deploy/self-hosted/run.sh test build api
+          bash deploy/self-hosted/run.sh test build web
+          bash deploy/self-hosted/run.sh test up -d --no-build
+          bash deploy/self-hosted/smoke.sh
+      - name: Show container state
+        if: always()
+        run: bash deploy/self-hosted/run.sh test ps -a

@@ -13,6 +13,14 @@ on:
       - "*"
     paths:
       - apps/web/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - turbo.json
+      - .tool-versions
+      - web.Dockerfile
+      - .github/workflows/pr-frontend-ci.yml
 jobs:
   lint:
     name: Lint

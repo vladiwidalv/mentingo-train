@@ -235,7 +235,7 @@ jobs:
             -d "$body"
 
   cleanup-pr-preview:
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' }}
+    if: ${{ github.repository == 'Selleo/mentingo' && github.event_name == 'pull_request' && github.event.action == 'closed' }}
     runs-on: ubuntu-latest
 
     steps:
