@@ -11,18 +11,6 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
-read_env_value() {
-    local key="$1"
-    local file="$2"
-    local value
-
-    value=$(grep -E "^${key}=" "$file" | tail -n1 | cut -d= -f2- || true)
-    value="${value%\"}"
-    value="${value#\"}"
-
-    echo "$value"
-}
-
 # Determine the script's directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -34,8 +22,7 @@ cleanup_on_error() {
     echo -e "${RED}✗ Setup failed!${NC}"
     echo -e "${RED}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo ""
-    echo -e "${YELLOW}Cleaning up...${NC}"
-    docker compose down > /dev/null 2>&1 || true
+    echo "Existing project services and settings have been preserved."
     echo -e "${YELLOW}Please check the error message above and try again.${NC}"
     echo ""
 }
@@ -171,20 +158,6 @@ check_caddy_running() {
     return 1
 }
 
-# Function to stop Caddy safely
-stop_caddy() {
-    if [ "$IS_WINDOWS" = true ]; then
-        # On Windows, use taskkill
-        taskkill //F //IM caddy.exe >/dev/null 2>&1 || true
-        sleep 1
-    else
-        if pgrep -x caddy >/dev/null 2>&1; then
-            killall caddy >/dev/null 2>&1 || pkill caddy >/dev/null 2>&1
-            sleep 1
-        fi
-    fi
-}
-
 if [[ ! -d "$CADDY_DATA_DIR" ]] || [[ ! -d "$CADDY_DATA_DIR/certificates" ]]; then
     echo -e "  ${YELLOW}→${NC} Caddy needs to be configured for HTTPS development"
     echo -e "  ${YELLOW}→${NC} Starting Caddy to generate certificates..."
@@ -198,40 +171,26 @@ if [[ ! -d "$CADDY_DATA_DIR" ]] || [[ ! -d "$CADDY_DATA_DIR/certificates" ]]; th
         fi
     fi
 
-    # Start Caddy in background
-    (cd apps/reverse-proxy && caddy run > /dev/null 2>&1 ) &
-    CADDY_PID=$!
-
-    echo -e "  ${YELLOW}→${NC} Waiting for Caddy to initialize..."
-
-    CADDY_MAX_RETRIES=15
-
-    for i in $(seq 1 $CADDY_MAX_RETRIES); do
-        if check_caddy_running; then
-            echo -e "  ${GREEN}✓${NC} Caddy is running (PID: $CADDY_PID)"
-            break
-        fi
-        
-        # Show progress
-        if [ $((i % 5)) -eq 0 ]; then
-            echo -e "    Still waiting... ($i/$CADDY_MAX_RETRIES seconds)"
-        fi
-        sleep 1
-    done
-
-    # Verify startup success
-    if ! check_caddy_running; then
-        echo -e "${RED}✗ Failed to start Caddy properly after $CADDY_MAX_RETRIES seconds${NC}"
-        echo -e "  Please check your configuration or permissions."
-        kill $CADDY_PID 2>/dev/null || true
+    if check_caddy_running; then
+        echo "Caddy or a web server is already running. Free ports 80/443 before setup." >&2
         exit 1
     fi
 
-    echo -e "  ${YELLOW}→${NC} Waiting for certificate generation..."
-    sleep 3  # let it finish generating certs
-
-    # Stop Caddy cleanly
-    stop_caddy
+    # Only terminate this invocation's temporary server.
+    (cd apps/reverse-proxy && exec caddy run) &
+    CADDY_PID=$!
+    stop_setup_caddy() {
+        kill "$CADDY_PID" 2>/dev/null || true
+        wait "$CADDY_PID" 2>/dev/null || true
+    }
+    trap stop_setup_caddy EXIT
+    sleep 4
+    if ! kill -0 "$CADDY_PID" 2>/dev/null; then
+        echo "Caddy failed to start. Check its configuration and available ports." >&2
+        exit 1
+    fi
+    stop_setup_caddy
+    trap - EXIT
 
     echo ""
     echo -e "  ${GREEN}✓${NC} Caddy configured successfully"
@@ -242,7 +201,7 @@ echo ""
 
 #  Install dependencies
 echo -e "${GREEN}[4/11]${NC} Installing dependencies with pnpm..."
-if ! pnpm install --prefer-offline > /dev/null 2>&1; then
+if ! pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1; then
     echo -e "${RED}✗ Failed to install dependencies${NC}"
     exit 1
 fi
@@ -262,7 +221,7 @@ if [ "$IS_MACOS" = true ]; then
 elif [ "$IS_LINUX" = true ]; then
     if ! command -v ffmpeg > /dev/null 2>&1; then
         echo "  → Installing ffmpeg via apt-get (sudo required)..."
-        if ! sudo apt-get update && sudo apt-get install -y ffmpeg; then
+        if ! (sudo apt-get update && sudo apt-get install -y ffmpeg); then
             echo -e "${RED}✗ Failed to install ffmpeg with apt-get${NC}"
             exit 1
         fi
@@ -291,35 +250,11 @@ echo ""
 #  Set up environment files
 echo -e "${GREEN}[7/11]${NC} Setting up environment files..."
 
-# API .env
-
-echo "  → Copying apps/api/.env.example to apps/api/.env"
-cp apps/api/.env.example apps/api/.env
-    
-# Generate master key
-echo "  → Generating master key..."
-MASTER_KEY=$(openssl rand -base64 32)
-if [ "$IS_MACOS" = true ]; then
-    # macOS requires empty string after -i
-    sed -i '' "s|MASTER_KEY=.*|MASTER_KEY=\"$MASTER_KEY\"|g" apps/api/.env
-else
-    # Linux and Windows (Git Bash/WSL)
-    sed -i "s|MASTER_KEY=.*|MASTER_KEY=\"$MASTER_KEY\"|g" apps/api/.env
-fi
-
-# Web .env
-
-echo "  → Copying apps/web/.env.example to apps/web/.env"
-cp apps/web/.env.example apps/web/.env
-echo ""
-
+node scripts/setup-env.mjs
+pnpm --filter=api exec tsx src/seed/preflight.ts
 
 #  Start Docker containers
 echo -e "${GREEN}[8/11]${NC} Starting Docker containers..."
-
-# Stop only this project's containers
-echo "  → Stopping pre-existing project containers..."
-docker compose down > /dev/null 2>&1 || true
 
 echo "  → Starting containers using docker compose..."
 if ! docker compose up -d > /dev/null 2>&1; then
@@ -360,12 +295,8 @@ if ! pnpm db:migrate > /dev/null 2>&1; then
 fi
 echo ""
 
-#  Seed the database
-echo -e "${GREEN}[10/11]${NC} Seeding the database..."
-if ! pnpm --filter=api run db:seed > /dev/null 2>&1; then
-    echo -e "${RED}✗ Failed to seed database${NC}"
-    exit 1
-fi
+echo -e "${GREEN}[10/11]${NC} Initializing demo data only on first use..."
+pnpm --filter=api run db:seed
 echo ""
 
 #  Verify setup
@@ -393,63 +324,5 @@ echo ""
 # Remove error trap since we succeeded
 trap - ERR
 
-# Display success message with credentials
-DEV_TENANT_ORIGINS=$(read_env_value "DEV_TENANT_ORIGINS" "apps/api/.env")
-IFS=',' read -r -a TENANT_HOSTS_RAW <<< "$DEV_TENANT_ORIGINS"
-
-TENANT_HOSTS=()
-for host in "${TENANT_HOSTS_RAW[@]}"; do
-    host="${host//[[:space:]]/}"
-    if [ -n "$host" ]; then
-        TENANT_HOSTS+=("$host")
-    fi
-done
-
-PRIMARY_HOST="https://tenant1.lms.localhost"
-if [ "${#TENANT_HOSTS[@]}" -gt 0 ]; then
-    PRIMARY_HOST="${TENANT_HOSTS[0]}"
-fi
-
-OTHER_HOSTS=()
-if [ "${#TENANT_HOSTS[@]}" -gt 1 ]; then
-    OTHER_HOSTS=("${TENANT_HOSTS[@]:1}")
-fi
-
-echo ""
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}✓ Setup completed successfully!${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-echo -e "${YELLOW}Created tenant hosts:${NC}"
-echo -e "  ${BLUE}Primary host:${NC} ${GREEN}${PRIMARY_HOST}${NC}"
-
-if [ "${#OTHER_HOSTS[@]}" -gt 0 ]; then
-    echo -e "  ${BLUE}Other hosts:${NC}"
-    for host in "${OTHER_HOSTS[@]}"; do
-        echo -e "    ${GREEN}${host}${NC}"
-    done
-    echo -e "  ${BLUE}Other host login:${NC} ${GREEN}admin+tenant<number>@example.com${NC}"
-fi
-
-echo ""
-echo -e "${YELLOW}Created user accounts (primary tenant):${NC}"
-echo ""
-echo -e "  ${BLUE}Admin User:${NC}"
-echo -e "    Email:    ${GREEN}admin+tenant1@example.com${NC}"
-echo -e "    Password: ${GREEN}password${NC}"
-echo ""
-echo -e "  ${BLUE}Student User:${NC}"
-echo -e "    Email:    ${GREEN}user+tenant1@example.com${NC}"
-echo -e "    Password: ${GREEN}password${NC}"
-echo ""
-echo -e "  ${BLUE}Content Creator:${NC}"
-echo -e "    Email:    ${GREEN}contentcreator+tenant1@example.com${NC}"
-echo -e "    Password: ${GREEN}password${NC}"
-echo ""
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-echo -e "${YELLOW}Next steps:${NC}"
-echo -e "  1. Run ${GREEN}pnpm dev${NC} to start the development servers"
-echo -e "  2. Open ${GREEN}${PRIMARY_HOST}${NC} in your browser"
-echo -e "  3. Log in with one of the accounts above"
-echo ""
+echo "Setup completed. Run pnpm dev to start the development servers."
+echo "For a new local database see the demo accounts in README.md. Existing accounts are unchanged."

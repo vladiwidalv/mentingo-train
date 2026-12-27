@@ -48,6 +48,7 @@ import {
   users,
 } from "../storage/schema";
 
+import { checkDemoTarget, demoTenants } from "./database-safety";
 import { e2eCourses } from "./e2e-data-seeds";
 import { niceCourses } from "./nice-data-seeds";
 import {
@@ -658,28 +659,23 @@ async function createCourseStudentsStats(tenantId: UUIDType) {
 }
 
 async function seed() {
-  await seedUserRoleGrantSql(db);
-
-  await seedTruncateAllTables(db);
-
-  const corsOrigin = process.env.CORS_ORIGIN;
-  const devTenantOrigins = (process.env.DEV_TENANT_ORIGINS || "")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter((origin): origin is string => Boolean(origin));
-
-  const tenantOrigins =
-    devTenantOrigins.length > 0
-      ? devTenantOrigins
-      : [corsOrigin].filter((origin): origin is string => Boolean(origin));
-
-  if (tenantOrigins.length === 0) {
-    throw new Error("CORS_ORIGIN or DEV_TENANT_ORIGINS must be set to seed tenants.");
-  }
-
-  const primaryTenantOrigin = corsOrigin || tenantOrigins[0];
-
+  checkDemoTarget(connectionString, process.env);
+  const { primary: primaryTenantOrigin, items: tenantOrigins } = demoTenants(process.env);
   try {
+    if (process.env.E2E === "true") {
+      await seedTruncateAllTables(db);
+    } else {
+      const [state] = await db.execute(sql`
+        SELECT EXISTS (SELECT 1 FROM tenants WHERE host <> 'legacy.local')
+            OR EXISTS (SELECT 1 FROM users) AS initialized
+      `);
+      if (state.initialized) {
+        console.log("Existing local database preserved. Skipping demo accounts.");
+        return;
+      }
+    }
+    await seedUserRoleGrantSql(db);
+
     for (const origin of tenantOrigins) {
       const name = new URL(origin).hostname;
       const emailSuffix = getTenantEmailSuffix(origin);

@@ -6,7 +6,6 @@ import postgres from "postgres";
 import { setJsonbField } from "src/common/helpers/sqlHelpers";
 import { settings } from "src/storage/schema";
 
-import { seedUserRoleGrantSql } from "./seed-helpers";
 import seedProduction from "./seed-prod";
 
 import type { DatabasePg } from "src/common";
@@ -19,8 +18,6 @@ const sql = postgres(connectionString);
 const db = drizzle(sql) as DatabasePg;
 
 export async function seedE2E() {
-  await seedUserRoleGrantSql(db);
-
   await seedProduction({ shouldRequirePasswordChange: false });
 
   await db

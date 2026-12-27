@@ -8,6 +8,7 @@ import postgres from "postgres";
 import hashPassword from "../common/helpers/hashPassword";
 import { credentials, userDetails, users } from "../storage/schema";
 
+import { checkDemoTarget, validateOrigin } from "./database-safety";
 import { insertGlobalSettings, insertOnboardingData, insertUserSettings } from "./seed";
 import {
   assignSystemRoleToUser,
@@ -100,14 +101,15 @@ async function insertCredential(
 export async function seedProduction({
   shouldRequirePasswordChange = true,
 }: SeedProductionOptions = {}) {
-  await seedUserRoleGrantSql(db);
-
-  await seedTruncateAllTables(db);
-
+  if (process.env.E2E !== "true") throw new Error("Demo accounts are restricted to E2E");
+  checkDemoTarget(connectionString, process.env, true);
+  const origin = validateOrigin(process.env.CORS_ORIGIN);
   try {
+    await seedTruncateAllTables(db);
+    await seedUserRoleGrantSql(db);
     const tenant = await ensureSeedTenant(db, {
       name: "Default Tenant",
-      host: process.env.CORS_ORIGIN ?? "localhost",
+      host: origin,
       isManaging: true,
     });
 
@@ -199,8 +201,6 @@ export async function seedProduction({
     console.log("Inserted global settings:", globalSettings);
 
     console.log("Seeding completed successfully");
-  } catch (error) {
-    console.error("Seeding failed:", error);
   } finally {
     console.log("Closing database connection");
     try {
@@ -213,12 +213,7 @@ export async function seedProduction({
 }
 
 if (require.main === module) {
-  seedProduction()
-    .then(() => process.exit(0))
-    .catch((error) => {
-      console.error("An error occurred:", error);
-      process.exit(1);
-    });
+  throw new Error("Production seeding is disabled. See docs/self-hosting.md");
 }
 
 export default seedProduction;

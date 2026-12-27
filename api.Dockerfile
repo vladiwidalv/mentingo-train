@@ -14,7 +14,9 @@ COPY --from=pruner /app/out/json/ .
 RUN pnpm install --frozen-lockfile
 COPY --from=pruner /app/out/full/ .
 RUN pnpm build --filter=api
-RUN pnpm deploy --filter=api pnpm-deploy-output --prod --legacy --prefer-offline
+RUN pnpm deploy --filter=api pnpm-deploy-output --prod --legacy --prefer-offline \
+    && rm -rf pnpm-deploy-output/src/seed \
+    && find pnpm-deploy-output/dist/src/seed -type f ! -name bootstrap.js ! -name system-roles.js ! -name database-safety.js -delete
 
 FROM node:24.22.3-alpine AS runtime
 RUN apk add --no-cache \
@@ -40,6 +42,8 @@ COPY --from=builder /app/apps/api/dist/workflow /app/dist/workflow
 RUN test -s /app/dist/workflow/manifest.json \
     && test -s /app/dist/workflow/steps.mjs \
     && test -s /app/dist/workflow/workflows.mjs \
-    && chmod +x /app/entrypoint.sh
+    && chmod +x /app/entrypoint.sh \
+    && test -s /app/dist/src/seed/bootstrap.js \
+    && test ! -f /app/dist/src/seed/seed.js
 
 ENTRYPOINT [ "/app/entrypoint.sh" ]
