@@ -23,8 +23,8 @@ export type CourseDueDateReminderRecipient = {
 
 export type CourseDueDateReminderWindow = {
   daysBeforeDueDate: CourseDueDateReminderDays;
-  startsAt: string;
-  endsAt: string;
+  dueFrom: Date;
+  dueBefore: Date;
 };
 
 export type DueDateCoursesByLanguageRow = {

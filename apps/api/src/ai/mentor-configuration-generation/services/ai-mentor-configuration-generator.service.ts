@@ -143,7 +143,7 @@ export class AiMentorConfigurationGeneratorService {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       updateActiveObservation({ level: "ERROR", statusMessage: message });
-      throw new Error(`Failed to generate AI Mentor configuration: ${message}`);
+      throw new Error(`Failed to generate AI Mentor configuration: ${message}`, { cause: error });
     }
   }
 

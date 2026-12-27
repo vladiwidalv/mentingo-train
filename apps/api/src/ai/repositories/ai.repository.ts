@@ -51,7 +51,12 @@ import {
   users,
 } from "src/storage/schema";
 
-import type { AiMentorTTSPreset, AiMentorVoiceMode, SupportedLanguages } from "@repo/shared";
+import type {
+  AiMentorPracticeErrorCode,
+  AiMentorTTSPreset,
+  AiMentorVoiceMode,
+  SupportedLanguages,
+} from "@repo/shared";
 import type { SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
@@ -315,7 +320,10 @@ export class AiRepository {
           aiMentorRoleplayConfigurations.factsAndConstraints,
         ),
         name: sql<string>`COALESCE(
-          NULLIF(${this.localizationService.getLocalizedSqlField(aiMentorLessons.name, language)}, ''),
+          NULLIF(${this.localizationService.getLocalizedSqlField(
+            aiMentorLessons.name,
+            language,
+          )}, ''),
           ${aiMentorPracticeSessions.aiMentorName},
           'AI Mentor'
         )`,
@@ -448,28 +456,59 @@ export class AiRepository {
     return session;
   }
 
-  async updatePracticeSession(
+  // Fence writes from workers that have lost their BullMQ lock to a new attempt.
+  async updatePracticeGeneration(
     sessionId: UUIDType,
+    expectedUpdatedAt: string,
     data: Partial<typeof aiMentorPracticeSessions.$inferInsert>,
     dbInstance: DatabasePg = this.db,
   ) {
     const [session] = await dbInstance
       .update(aiMentorPracticeSessions)
       .set(data)
-      .where(eq(aiMentorPracticeSessions.id, sessionId))
+      .where(
+        and(
+          eq(aiMentorPracticeSessions.id, sessionId),
+          eq(aiMentorPracticeSessions.status, AI_MENTOR_PRACTICE_STATUSES.PROCESSING),
+          eq(aiMentorPracticeSessions.updatedAt, expectedUpdatedAt),
+        ),
+      )
       .returning();
 
     return session;
   }
 
-  async claimPracticeSessionForGeneration(sessionId: UUIDType) {
+  async failPracticeSession(
+    sessionId: UUIDType,
+    expectedStatus:
+      | typeof AI_MENTOR_PRACTICE_STATUSES.QUEUED
+      | typeof AI_MENTOR_PRACTICE_STATUSES.PROCESSING,
+    errorCode: AiMentorPracticeErrorCode,
+  ) {
+    await this.db
+      .update(aiMentorPracticeSessions)
+      .set({ status: AI_MENTOR_PRACTICE_STATUSES.FAILED, errorCode })
+      .where(
+        and(
+          eq(aiMentorPracticeSessions.id, sessionId),
+          eq(aiMentorPracticeSessions.status, expectedStatus),
+        ),
+      );
+  }
+
+  async claimPracticeSessionForGeneration(sessionId: UUIDType, recoverStalled: boolean) {
     const [session] = await this.db
       .update(aiMentorPracticeSessions)
       .set({ status: AI_MENTOR_PRACTICE_STATUSES.PROCESSING, errorCode: null })
       .where(
         and(
           eq(aiMentorPracticeSessions.id, sessionId),
-          eq(aiMentorPracticeSessions.status, AI_MENTOR_PRACTICE_STATUSES.QUEUED),
+          or(
+            eq(aiMentorPracticeSessions.status, AI_MENTOR_PRACTICE_STATUSES.QUEUED),
+            recoverStalled
+              ? eq(aiMentorPracticeSessions.status, AI_MENTOR_PRACTICE_STATUSES.PROCESSING)
+              : undefined,
+          ),
         ),
       )
       .returning();
@@ -551,15 +590,23 @@ export class AiRepository {
 
   async saveGeneratedPractice(
     sessionId: UUIDType,
+    expectedUpdatedAt: string,
     title: string,
     aiMentorName: string,
     mentorGraph: AiPracticeMentorConfigurationGraph,
     judgeGraph: AiPracticeJudgeConfigurationGraph,
   ) {
     return this.db.transaction(async (trx) => {
-      await this.updatePracticeSession(sessionId, { title, aiMentorName }, trx);
+      const saved = await this.updatePracticeGeneration(
+        sessionId,
+        expectedUpdatedAt,
+        { title, aiMentorName },
+        trx,
+      );
+      if (!saved) return;
       await this.insertPracticeMentorConfigurationGraph(mentorGraph, trx);
       await this.insertPracticeJudgeConfigurationGraph(judgeGraph, trx);
+      return saved;
     });
   }
 

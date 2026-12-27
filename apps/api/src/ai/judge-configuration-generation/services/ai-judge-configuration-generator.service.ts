@@ -121,7 +121,7 @@ export class AiJudgeConfigurationGeneratorService {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
       updateActiveObservation({ level: "ERROR", statusMessage: message });
-      throw new Error(`Failed to generate AI Judge configuration: ${message}`);
+      throw new Error(`Failed to generate AI Judge configuration: ${message}`, { cause: error });
     }
   }
 }

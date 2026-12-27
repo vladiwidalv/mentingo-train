@@ -32,8 +32,16 @@ export class AiPracticeWorker implements OnModuleDestroy {
         concurrency: Number(process.env.AI_MENTOR_PRACTICE_WORKER_CONCURRENCY || 2),
       },
     );
-    this.worker.on("failed", (job, error) => {
-      this.logger.error(`AI Mentor practice job ${job?.id} failed: ${error.message}`);
+    this.worker.on("failed", (job) => {
+      this.logger.error(`AI Mentor practice job ${job?.id} failed`);
+      // BullMQ bypasses the processor when the maximum stalled count is exceeded.
+      if (job?.deferredFailure) {
+        void this.tenantRunner
+          .runWithTenant(job.data.tenantId, () =>
+            this.practiceService.failStalledGeneration(job.data.sessionId),
+          )
+          .catch(() => this.logger.error("Could not close stalled AI Mentor practice job"));
+      }
     });
   }
 
@@ -42,7 +50,10 @@ export class AiPracticeWorker implements OnModuleDestroy {
       throw new InternalServerErrorException(`Unexpected AI practice job name: ${job.name}`);
 
     await this.tenantRunner.runWithTenant(job.data.tenantId, () =>
-      this.practiceService.processGenerationJob(job.data),
+      this.practiceService.processGenerationJob(job.data, {
+        finalAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
+        recoverStalled: job.stalledCounter > 0,
+      }),
     );
   }
 

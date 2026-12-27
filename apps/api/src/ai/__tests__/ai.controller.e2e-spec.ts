@@ -1,12 +1,23 @@
-import { SUPPORTED_LANGUAGES, SYSTEM_ROLE_SLUGS } from "@repo/shared";
+import {
+  AI_MENTOR_PRACTICE_STATUSES,
+  AI_MENTOR_ROLEPLAY_DIFFICULTY,
+  AI_MENTOR_TYPE,
+  MESSAGE_ROLE,
+  SUPPORTED_LANGUAGES,
+  SYSTEM_ROLE_SLUGS,
+} from "@repo/shared";
 import { eq } from "drizzle-orm";
 import request from "supertest";
 
 import { AI_JUDGE_CRITERION_STATUS } from "src/ai/judge-configuration/judge-configuration.types";
+import { AiJudgeConfigurationGeneratorService } from "src/ai/judge-configuration-generation/services/ai-judge-configuration-generator.service";
+import { AiMentorConfigurationGeneratorService } from "src/ai/mentor-configuration-generation/services/ai-mentor-configuration-generator.service";
 import { AiRepository } from "src/ai/repositories/ai.repository";
 import { AiPracticeService } from "src/ai/services/ai-practice.service";
+import { AiRuntimeService } from "src/ai/services/ai-runtime.service";
 import { AiService } from "src/ai/services/ai.service";
 import { JudgeService } from "src/ai/services/judge.service";
+import { PromptService } from "src/ai/services/prompt.service";
 import { THREAD_STATUS } from "src/ai/utils/ai.type";
 import { MENTOR_CONDUCT_BLOCKING_ERROR } from "src/ai/utils/mentor-conduct";
 import { buildJsonbField, setJsonbField } from "src/common/helpers/sqlHelpers";
@@ -70,6 +81,94 @@ describe("AiController (e2e)", () => {
 
   beforeEach(async () => {
     await settingsFactory.create({ userId: null });
+  });
+
+  it("resumes a failed welcome once across concurrent deliveries without regenerating the practice", async () => {
+    const owner = await userFactory.create();
+    const [session] = await db
+      .insert(aiMentorPracticeSessions)
+      .values({
+        userId: owner.id,
+        practiceDate: "2026-09-11",
+        language: SUPPORTED_LANGUAGES.EN,
+        scenario: "Handle a delayed shipment.",
+      })
+      .returning();
+    const service = app.get(AiPracticeService);
+    const job = { sessionId: session.id, tenantId: owner.tenantId };
+    const attempt = { finalAttempt: false, recoverStalled: false };
+    const mentor = jest
+      .spyOn(app.get(AiMentorConfigurationGeneratorService), "generate")
+      .mockResolvedValue({
+        type: AI_MENTOR_TYPE.ROLEPLAY,
+        scenario: session.scenario,
+        aiRole: "Customer",
+        learnerRole: "Sales representative",
+        characterGoal: "Get a delivery date.",
+        difficulty: AI_MENTOR_ROLEPLAY_DIFFICULTY.REALISTIC,
+        factsAndConstraints: null,
+        openingInstruction: "Ask for an update.",
+        additionalInstructions: null,
+      });
+    const judge = jest
+      .spyOn(app.get(AiJudgeConfigurationGeneratorService), "generate")
+      .mockResolvedValue({
+        taskGoal: "Agree on a delivery date.",
+        passingThresholdPercent: 70,
+        criteria: [],
+        blockingErrors: [],
+      });
+    const prompts = jest.spyOn(app.get(PromptService), "loadPrompt").mockResolvedValue("Prompt");
+    const welcome = jest
+      .spyOn(app.get(AiRuntimeService), "generateMentorChat")
+      .mockRejectedValueOnce(new Error("provider unavailable"))
+      .mockResolvedValue("When will my shipment arrive?");
+
+    try {
+      await expect(service.processGenerationJob(job, attempt)).rejects.toThrow(
+        "provider unavailable",
+      );
+      expect(await aiRepository.findPracticeSessionById(session.id)).toMatchObject({
+        status: AI_MENTOR_PRACTICE_STATUSES.QUEUED,
+        errorCode: null,
+      });
+
+      await Promise.all([
+        service.processGenerationJob(job, attempt),
+        service.processGenerationJob(job, attempt),
+      ]);
+      expect(await aiRepository.findPracticeSessionById(session.id)).toMatchObject({
+        status: AI_MENTOR_PRACTICE_STATUSES.READY,
+        errorCode: null,
+      });
+      expect(mentor).toHaveBeenCalledTimes(1);
+      expect(judge).toHaveBeenCalledTimes(1);
+      expect(welcome).toHaveBeenCalledTimes(2);
+      const threads = await db
+        .select()
+        .from(aiMentorThreads)
+        .where(eq(aiMentorThreads.practiceSessionId, session.id));
+      expect(threads).toHaveLength(1);
+      const messages = await db
+        .select()
+        .from(aiMentorThreadMessages)
+        .where(eq(aiMentorThreadMessages.threadId, threads[0].id));
+      expect(messages).toHaveLength(2);
+      expect(messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: MESSAGE_ROLE.SYSTEM }),
+          expect.objectContaining({
+            role: MESSAGE_ROLE.MENTOR,
+            content: "When will my shipment arrive?",
+          }),
+        ]),
+      );
+    } finally {
+      mentor.mockRestore();
+      judge.mockRestore();
+      prompts.mockRestore();
+      welcome.mockRestore();
+    }
   });
 
   it("preserves completed practice history across concurrent grading and replay", async () => {

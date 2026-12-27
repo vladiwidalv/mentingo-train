@@ -10,7 +10,6 @@ import {
   COURSE_DUE_DATE_AT_RISK_DAYS,
   SUPPORTED_LANGUAGES,
 } from "@repo/shared";
-import { addDays, endOfDay, startOfDay } from "date-fns";
 import { match } from "ts-pattern";
 
 import { NotificationEvent } from "src/automation-execution/events/notification-event";
@@ -218,7 +217,9 @@ export class CourseDueDateNotificationService {
   }
 
   private shiftCalendarDay(calendarDay: string, days: number) {
-    return addDays(this.startOfCalendarDay(calendarDay), days).toISOString().slice(0, 10);
+    const date = this.startOfCalendarDay(calendarDay);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
   }
 
   private startOfCalendarDay(calendarDay: string) {
@@ -226,13 +227,14 @@ export class CourseDueDateNotificationService {
   }
 
   private buildReminderWindows(): CourseDueDateReminderWindow[] {
+    const today = this.getTodayCalendarDay();
     return COURSE_DUE_DATE_REMINDER_DAYS.map((daysBeforeDueDate) => {
-      const reminderDate = addDays(new Date(), daysBeforeDueDate);
+      const day = this.shiftCalendarDay(today, daysBeforeDueDate);
 
       return {
         daysBeforeDueDate,
-        startsAt: startOfDay(reminderDate).toISOString(),
-        endsAt: endOfDay(reminderDate).toISOString(),
+        dueFrom: this.startOfCalendarDay(day),
+        dueBefore: this.startOfCalendarDay(this.shiftCalendarDay(day, 1)),
       };
     });
   }

@@ -12,11 +12,14 @@ import {
   AI_MENTOR_CONFIGURATION_GENERATION_MODE,
   AI_MENTOR_TYPE,
 } from "@repo/shared";
+import { UnrecoverableError } from "bullmq";
 
 import { AiPracticeQueueService } from "src/ai/ai-practice.queue.service";
 import {
   AI_MENTOR_PRACTICE_STATUSES,
   type AiMentorPracticeJobData,
+  type AiPracticeGenerationAttempt,
+  type AiPracticeGenerationSession,
 } from "src/ai/ai-practice.types";
 import { AI_JUDGE_GENERATION_MODE } from "src/ai/judge-configuration-generation/ai-judge-configuration-generation.types";
 import { AiJudgeConfigurationGeneratorService } from "src/ai/judge-configuration-generation/services/ai-judge-configuration-generator.service";
@@ -28,6 +31,7 @@ import {
   AI_MENTOR_TRACE_FLOWS,
   buildAiMentorTraceAttributes,
 } from "src/ai/utils/ai-mentor-trace-context";
+import { isPermanentPracticeError } from "src/ai/utils/ai-practice-error";
 import { THREAD_STATUS } from "src/ai/utils/ai.type";
 import { buildAiPracticeJudgeConfiguration } from "src/ai/utils/build-ai-practice-judge-configuration";
 import { buildAiPracticeMentorConfiguration } from "src/ai/utils/build-ai-practice-mentor-configuration";
@@ -168,86 +172,103 @@ export class AiPracticeService {
     return this.mapSession(replayed);
   }
 
-  async processGenerationJob(data: AiMentorPracticeJobData): Promise<void> {
-    const session = await this.aiRepository.findPracticeSessionById(data.sessionId);
-    if (!session) throw new NotFoundException("common.toast.notFound");
-    const claimed = await this.aiRepository.claimPracticeSessionForGeneration(session.id);
-    if (!claimed) return;
+  async failStalledGeneration(sessionId: UUIDType) {
+    await this.aiRepository.failPracticeSession(
+      sessionId,
+      AI_MENTOR_PRACTICE_STATUSES.PROCESSING,
+      AI_MENTOR_PRACTICE_ERROR_CODES.GENERATION_FAILED,
+    );
+  }
+
+  async processGenerationJob(
+    data: AiMentorPracticeJobData,
+    attempt: AiPracticeGenerationAttempt = { finalAttempt: true, recoverStalled: false },
+  ): Promise<void> {
+    const session = await this.aiRepository.claimPracticeSessionForGeneration(
+      data.sessionId,
+      attempt.recoverStalled,
+    );
+    if (!session) return;
+    let claim = session.updatedAt;
 
     try {
-      const title = session.scenario.slice(0, 160).trim();
-      const lessonContext = {
-        title,
-        taskDescription: session.scenario,
-      };
-      const mentorConfiguration = await propagateAttributes(
-        buildAiMentorTraceAttributes({
-          sessionId: session.id,
-          userId: session.userId,
-          tenantId: session.tenantId,
-          flow: AI_MENTOR_TRACE_FLOWS.STANDALONE_PRACTICE,
-          operation: "configuration-generation",
-          channel: "background",
-          practiceSessionId: session.id,
-        }),
-        () =>
-          this.aiMentorConfigurationGeneratorService.generate({
-            configurationType: AI_MENTOR_TYPE.ROLEPLAY,
-            language: session.language,
-            lessonContext,
-            mode: AI_MENTOR_CONFIGURATION_GENERATION_MODE.CREATE,
-            brief: session.scenario,
-            generationPurpose: AI_MENTOR_CONFIGURATION_GENERATION_PURPOSE.STANDALONE_PRACTICE,
-          }),
-      );
-      if (mentorConfiguration.type !== AI_MENTOR_TYPE.ROLEPLAY)
-        throw new Error("Practice AI Mentor generator returned a non-roleplay configuration");
+      // The title and both configuration graphs are committed together.
+      if (session.title === null) {
+        const saved = await this.generatePracticeConfigurations(session);
+        if (!saved) return;
+        claim = saved.updatedAt;
+      }
 
-      const judgeConfiguration = await propagateAttributes(
-        buildAiMentorTraceAttributes({
-          sessionId: session.id,
-          userId: session.userId,
-          tenantId: session.tenantId,
-          flow: AI_MENTOR_TRACE_FLOWS.STANDALONE_PRACTICE,
-          operation: "configuration-generation",
-          channel: "background",
-          practiceSessionId: session.id,
-        }),
-        () =>
-          this.aiJudgeConfigurationGeneratorService.generate({
-            language: session.language,
-            lessonContext: {
-              ...lessonContext,
-              aiMentorConfiguration: mentorConfiguration,
-            },
-            mode: AI_JUDGE_GENERATION_MODE.CREATE,
-            brief: session.scenario,
-          }),
-      );
-
-      await this.aiRepository.saveGeneratedPractice(
-        session.id,
-        title,
-        mentorConfiguration.aiRole.slice(0, 120).trim(),
-        buildAiPracticeMentorConfiguration(session.id, mentorConfiguration, session.language),
-        buildAiPracticeJudgeConfiguration(session.id, judgeConfiguration, session.language),
-      );
       await this.aiService.getPracticeThreadWithSetup({
         practiceSessionId: session.id,
+        claim,
         userId: session.userId,
         userLanguage: session.language,
       });
-      await this.aiRepository.updatePracticeSession(session.id, {
+      await this.aiRepository.updatePracticeGeneration(session.id, claim, {
         status: AI_MENTOR_PRACTICE_STATUSES.READY,
         errorCode: null,
       });
     } catch (error) {
-      await this.aiRepository.updatePracticeSession(session.id, {
-        status: AI_MENTOR_PRACTICE_STATUSES.FAILED,
-        errorCode: AI_MENTOR_PRACTICE_ERROR_CODES.GENERATION_FAILED,
+      const permanent = isPermanentPracticeError(error);
+      const terminal = permanent || attempt.finalAttempt;
+      await this.aiRepository.updatePracticeGeneration(session.id, claim, {
+        status: terminal ? AI_MENTOR_PRACTICE_STATUSES.FAILED : AI_MENTOR_PRACTICE_STATUSES.QUEUED,
+        errorCode: terminal ? AI_MENTOR_PRACTICE_ERROR_CODES.GENERATION_FAILED : null,
       });
+      if (permanent) throw new UnrecoverableError(AI_MENTOR_PRACTICE_ERROR_CODES.GENERATION_FAILED);
       throw error;
     }
+  }
+
+  private async generatePracticeConfigurations(session: AiPracticeGenerationSession) {
+    const title = session.scenario.slice(0, 160).trim();
+    const lessonContext = {
+      title,
+      taskDescription: session.scenario,
+    };
+    const trace = buildAiMentorTraceAttributes({
+      sessionId: session.id,
+      userId: session.userId,
+      tenantId: session.tenantId,
+      flow: AI_MENTOR_TRACE_FLOWS.STANDALONE_PRACTICE,
+      operation: "configuration-generation",
+      channel: "background",
+      practiceSessionId: session.id,
+    });
+    const mentorConfiguration = await propagateAttributes(trace, () =>
+      this.aiMentorConfigurationGeneratorService.generate({
+        configurationType: AI_MENTOR_TYPE.ROLEPLAY,
+        language: session.language,
+        lessonContext,
+        mode: AI_MENTOR_CONFIGURATION_GENERATION_MODE.CREATE,
+        brief: session.scenario,
+        generationPurpose: AI_MENTOR_CONFIGURATION_GENERATION_PURPOSE.STANDALONE_PRACTICE,
+      }),
+    );
+    if (mentorConfiguration.type !== AI_MENTOR_TYPE.ROLEPLAY)
+      throw new Error("Practice AI Mentor generator returned a non-roleplay configuration");
+
+    const judgeConfiguration = await propagateAttributes(trace, () =>
+      this.aiJudgeConfigurationGeneratorService.generate({
+        language: session.language,
+        lessonContext: {
+          ...lessonContext,
+          aiMentorConfiguration: mentorConfiguration,
+        },
+        mode: AI_JUDGE_GENERATION_MODE.CREATE,
+        brief: session.scenario,
+      }),
+    );
+
+    return this.aiRepository.saveGeneratedPractice(
+      session.id,
+      session.updatedAt,
+      title,
+      mentorConfiguration.aiRole.slice(0, 120).trim(),
+      buildAiPracticeMentorConfiguration(session.id, mentorConfiguration, session.language),
+      buildAiPracticeJudgeConfiguration(session.id, judgeConfiguration, session.language),
+    );
   }
 
   private getPracticeDate(): string {
@@ -268,10 +289,11 @@ export class AiPracticeService {
     try {
       await this.aiPracticeQueueService.enqueue({ tenantId, sessionId });
     } catch (error) {
-      await this.aiRepository.updatePracticeSession(sessionId, {
-        status: AI_MENTOR_PRACTICE_STATUSES.FAILED,
-        errorCode: AI_MENTOR_PRACTICE_ERROR_CODES.QUEUE_FAILED,
-      });
+      await this.aiRepository.failPracticeSession(
+        sessionId,
+        AI_MENTOR_PRACTICE_STATUSES.QUEUED,
+        AI_MENTOR_PRACTICE_ERROR_CODES.QUEUE_FAILED,
+      );
       throw error;
     }
   }

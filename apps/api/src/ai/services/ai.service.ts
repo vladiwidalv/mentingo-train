@@ -9,7 +9,13 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { trace } from "@opentelemetry/api";
-import { AI_MENTOR_TYPE, PERMISSIONS, getUiMessageText, hasPermission } from "@repo/shared";
+import {
+  AI_MENTOR_PRACTICE_STATUSES,
+  AI_MENTOR_TYPE,
+  PERMISSIONS,
+  getUiMessageText,
+  hasPermission,
+} from "@repo/shared";
 import { eq, inArray } from "drizzle-orm";
 import _ from "lodash";
 
@@ -215,6 +221,7 @@ export class AiService {
 
   async getPracticeThreadWithSetup(data: {
     practiceSessionId: UUIDType;
+    claim: string;
     userId: UUIDType;
     userLanguage: SupportedLanguages;
   }) {
@@ -235,23 +242,34 @@ export class AiService {
           eq(aiMentorThreads.userId, data.userId),
         ]);
 
-        if (existingThread) return existingThread;
+        const thread =
+          existingThread ??
+          (await this.aiRepository.createThread({
+            practiceSessionId: data.practiceSessionId,
+            userId: data.userId,
+            userLanguage: data.userLanguage,
+            status: THREAD_STATUS.ACTIVE,
+          }));
 
-        const thread = await this.aiRepository.createThread({
-          practiceSessionId: data.practiceSessionId,
-          userId: data.userId,
-          userLanguage: data.userLanguage,
-          status: THREAD_STATUS.ACTIVE,
-        });
-
-        const systemPrompt = await this.promptService.setSystemPrompt(
-          {
-            threadId: thread.id,
-            userId: thread.userId,
-          },
-          AI_MENTOR_TYPE.ROLEPLAY,
-        );
-        await propagateAttributes(
+        // A previous attempt can have created the thread but failed before its welcome message.
+        if (
+          existingThread &&
+          (await this.aiRepository.findFirstMessageByRoleAndThread(thread.id, MESSAGE_ROLE.MENTOR))
+        )
+          return thread;
+        const systemMessage =
+          existingThread &&
+          (await this.aiRepository.findFirstMessageByRoleAndThread(thread.id, MESSAGE_ROLE.SYSTEM));
+        const systemPrompt =
+          systemMessage?.content ??
+          (await this.promptService.buildSystemPrompt(
+            {
+              threadId: thread.id,
+              userId: thread.userId,
+            },
+            AI_MENTOR_TYPE.ROLEPLAY,
+          ));
+        const content = await propagateAttributes(
           buildAiMentorTraceAttributes({
             sessionId: thread.id,
             userId: data.userId,
@@ -262,8 +280,41 @@ export class AiService {
             threadId: thread.id,
             practiceSessionId: data.practiceSessionId,
           }),
-          () => this.sendWelcomeMessage(thread.id, systemPrompt),
+          () => this.generateWelcomeMessage(systemPrompt),
         );
+
+        await this.db.transaction(async (transaction) => {
+          const session = await this.aiRepository.lockPracticeSession(
+            data.practiceSessionId,
+            transaction,
+          );
+          if (
+            session?.status !== AI_MENTOR_PRACTICE_STATUSES.PROCESSING ||
+            session.updatedAt !== data.claim
+          )
+            return;
+
+          if (!systemMessage) {
+            await this.aiRepository.insertMessage(
+              {
+                tokenCount: this.tokenService.countTokens(OPENAI_MODELS.BASIC, systemPrompt),
+                threadId: thread.id,
+                role: MESSAGE_ROLE.SYSTEM,
+                content: systemPrompt,
+              },
+              transaction,
+            );
+          }
+          await this.aiRepository.insertMessage(
+            {
+              tokenCount: this.tokenService.countTokens(OPENAI_MODELS.BASIC, content),
+              threadId: thread.id,
+              role: MESSAGE_ROLE.MENTOR,
+              content,
+            },
+            transaction,
+          );
+        });
 
         return thread;
       },
@@ -437,16 +488,6 @@ export class AiService {
       model,
       currentUser,
     );
-  }
-
-  async sendWelcomeMessage(threadId: UUIDType, systemPrompt: string) {
-    const content = await this.generateWelcomeMessage(systemPrompt);
-    await this.aiRepository.insertMessage({
-      tokenCount: this.tokenService.countTokens(OPENAI_MODELS.BASIC, content),
-      threadId,
-      role: MESSAGE_ROLE.MENTOR,
-      content,
-    });
   }
 
   async preparePracticeReplay(

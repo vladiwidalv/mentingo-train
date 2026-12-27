@@ -4,7 +4,6 @@ import {
   SUPPORTED_LANGUAGES,
   type SupportedLanguages,
 } from "@repo/shared";
-import { addDays } from "date-fns";
 import { eq } from "drizzle-orm";
 
 import { EmailAdapter } from "src/common/emails/adapters/email.adapter";
@@ -121,6 +120,7 @@ describe("Course due date reminders (e2e)", () => {
       student: studentDueTomorrow,
       title: "Mandatory course due tomorrow",
       dueInDays: 1,
+      endOfDay: true,
       isMandatory: true,
     });
     await createGroupCourseEnrollment({
@@ -138,8 +138,8 @@ describe("Course due date reminders (e2e)", () => {
     });
     await createGroupCourseEnrollment({
       student: farDueDateStudent,
-      title: "Mandatory course due in three days",
-      dueInDays: 3,
+      title: "Mandatory course due at the start of the day after tomorrow",
+      dueInDays: 2,
       isMandatory: true,
     });
 
@@ -326,59 +326,65 @@ describe("Course due date reminders (e2e)", () => {
     );
   });
 
-  it("does not duplicate reminders when the same student is linked to the course through multiple groups", async () => {
-    const student = await createStudent();
-    const course = await courseFactory.create({
-      title: "Duplicate enrollment reminder course",
-      description: "Duplicate enrollment reminder course description",
-      thumbnailS3Key: null,
-    });
-    const firstGroup = await groupFactory.withMembers([student.id]).create();
-    const secondGroup = await groupFactory.withMembers([student.id]).create();
-    const dueDate = createReminderDate(7);
+  it.each([7, 1])(
+    "sends one reminder for the nearest group deadline (other deadline +%id)",
+    async (otherDays) => {
+      const student = await createStudent();
+      const course = await courseFactory.create({
+        title: "Duplicate enrollment reminder course",
+        description: "Duplicate enrollment reminder course description",
+        thumbnailS3Key: null,
+      });
+      const firstGroup = await groupFactory.withMembers([student.id]).create();
+      const secondGroup = await groupFactory.withMembers([student.id]).create();
+      const dueDate = createReminderDate(7);
 
-    await db.insert(groupCourses).values([
-      {
-        groupId: firstGroup.id,
-        courseId: course.id,
-        isMandatory: true,
-        dueDate,
-      },
-      {
-        groupId: secondGroup.id,
-        courseId: course.id,
-        isMandatory: true,
-        dueDate,
-      },
-    ]);
-    await db.insert(studentCourses).values({
-      studentId: student.id,
-      courseId: course.id,
-      enrolledByGroupId: null,
-      status: COURSE_ENROLLMENT.ENROLLED,
-      completedAt: null,
-    });
-
-    const publishSpy = jest.spyOn(app.get(OutboxPublisher), "publish").mockResolvedValue(undefined);
-
-    await courseService.sendCourseDueDateReminders();
-
-    const reminderEvent = getPublishedReminderEvent(publishSpy);
-
-    expect(reminderEvent.courseDueDateReminderEmailData.recipients).toHaveLength(1);
-    expect(reminderEvent.courseDueDateReminderEmailData.recipients[0]).toEqual(
-      expect.objectContaining({
+      await db.insert(groupCourses).values([
+        {
+          groupId: firstGroup.id,
+          courseId: course.id,
+          isMandatory: true,
+          dueDate,
+        },
+        {
+          groupId: secondGroup.id,
+          courseId: course.id,
+          isMandatory: true,
+          dueDate: createReminderDate(otherDays),
+        },
+      ]);
+      await db.insert(studentCourses).values({
         studentId: student.id,
         courseId: course.id,
-      }),
-    );
+        enrolledByGroupId: null,
+        status: COURSE_ENROLLMENT.ENROLLED,
+        completedAt: null,
+      });
 
-    publishSpy.mockRestore();
-    await publishAndDeliverReminder(reminderEvent);
+      const publishSpy = jest
+        .spyOn(app.get(OutboxPublisher), "publish")
+        .mockResolvedValue(undefined);
 
-    expect(emailAdapter.getAllEmails()).toHaveLength(1);
-    expect(await getReminderAnnouncementRows()).toHaveLength(1);
-  });
+      await courseService.sendCourseDueDateReminders();
+
+      const reminderEvent = getPublishedReminderEvent(publishSpy);
+
+      expect(reminderEvent.courseDueDateReminderEmailData.recipients).toHaveLength(1);
+      expect(reminderEvent.courseDueDateReminderEmailData.recipients[0]).toEqual(
+        expect.objectContaining({
+          studentId: student.id,
+          courseId: course.id,
+          daysBeforeDueDate: otherDays,
+        }),
+      );
+
+      publishSpy.mockRestore();
+      await publishAndDeliverReminder(reminderEvent);
+
+      expect(emailAdapter.getAllEmails()).toHaveLength(1);
+      expect(await getReminderAnnouncementRows()).toHaveLength(1);
+    },
+  );
 
   it("continues processing due-date reminders when one recipient email fails", async () => {
     const failedRecipient = await createStudent();
@@ -484,9 +490,11 @@ describe("Course due date reminders (e2e)", () => {
     return student;
   };
 
-  const createReminderDate = (daysFromNow: number) => {
-    const date = addDays(new Date(), daysFromNow);
-    date.setHours(12, 0, 0, 0);
+  const createReminderDate = (daysFromNow: number, endOfDay = false) => {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + daysFromNow);
+    if (endOfDay) date.setUTCHours(23, 59, 59, 999);
+    else date.setUTCHours(0, 0, 0, 0);
     return date;
   };
 
@@ -494,12 +502,14 @@ describe("Course due date reminders (e2e)", () => {
     student,
     title,
     dueInDays,
+    endOfDay,
     isMandatory,
     completed = false,
   }: {
     student: UserWithCredentials;
     title: string;
     dueInDays: number;
+    endOfDay?: boolean;
     isMandatory: boolean;
     completed?: boolean;
   }): Promise<CourseTest> => {
@@ -514,7 +524,7 @@ describe("Course due date reminders (e2e)", () => {
       groupId: group.id,
       courseId: course.id,
       isMandatory,
-      dueDate: createReminderDate(dueInDays),
+      dueDate: createReminderDate(dueInDays, endOfDay),
     });
     await db.insert(studentCourses).values({
       studentId: student.id,

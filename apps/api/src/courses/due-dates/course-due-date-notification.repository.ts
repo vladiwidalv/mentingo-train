@@ -72,70 +72,73 @@ export class CourseDueDateNotificationRepository {
     const globalSettings = alias(settings, "global_settings");
     const userSettings = alias(settings, "user_settings");
 
-    const dueDateCondition = or(
-      ...reminderWindows.map(
-        ({ startsAt, endsAt }) =>
-          sql`${groupCourses.dueDate} BETWEEN ${startsAt}::timestamptz AND ${endsAt}::timestamptz`,
-      ),
-    );
+    const windows = reminderWindows.map(({ daysBeforeDueDate, dueFrom, dueBefore }) => ({
+      daysBeforeDueDate,
+      condition: and(gte(groupCourses.dueDate, dueFrom), lt(groupCourses.dueDate, dueBefore)),
+    }));
+    const dueDateCondition = or(...windows.map(({ condition }) => condition));
 
     if (!dueDateCondition) return [];
 
-    return this.db
-      .selectDistinct({
-        studentId: users.id,
-        studentEmail: users.email,
-        studentFirstName: users.firstName,
-        studentLastName: users.lastName,
-        tenantId: users.tenantId,
-        tenantHost: tenants.host,
-        courseId: courses.id,
-        courseAuthorId: courses.authorId,
-        courseName: this.localizationService.getLocalizedSqlField(
-          courses.title,
-          sql<SupportedLanguages>`${userSettings.settings}->>'language'`,
-        ),
-        dueDate: sql<string>`${groupCourses.dueDate}`,
-        daysBeforeDueDate: sql<CourseDueDateReminderDays>`CASE ${sql.join(
-          reminderWindows.map(
-            ({ daysBeforeDueDate, startsAt, endsAt }) =>
-              sql`WHEN ${groupCourses.dueDate} BETWEEN ${startsAt}::timestamptz AND ${endsAt}::timestamptz THEN ${daysBeforeDueDate}::integer`,
+    return (
+      this.db
+        .selectDistinctOn([users.id, courses.id], {
+          studentId: users.id,
+          studentEmail: users.email,
+          studentFirstName: users.firstName,
+          studentLastName: users.lastName,
+          tenantId: users.tenantId,
+          tenantHost: tenants.host,
+          courseId: courses.id,
+          courseAuthorId: courses.authorId,
+          courseName: this.localizationService.getLocalizedSqlField(
+            courses.title,
+            sql<SupportedLanguages>`${userSettings.settings}->>'language'`,
           ),
-          sql` `,
-        )} END`,
-        defaultEmailSettings: this.emailService.getDefaultEmailPropertiesSql(
-          userSettings.settings,
-          globalSettings.settings,
-        ),
-      })
-      .from(groupCourses)
-      .innerJoin(groupUsers, eq(groupUsers.groupId, groupCourses.groupId))
-      .innerJoin(
-        studentCourses,
-        and(
-          eq(studentCourses.courseId, groupCourses.courseId),
-          eq(studentCourses.studentId, groupUsers.userId),
-          eq(studentCourses.status, COURSE_ENROLLMENT.ENROLLED),
-          or(
-            eq(studentCourses.enrolledByGroupId, groupCourses.groupId),
-            isNull(studentCourses.enrolledByGroupId),
+          dueDate: sql<string>`${groupCourses.dueDate}`,
+          daysBeforeDueDate: sql<CourseDueDateReminderDays>`CASE ${sql.join(
+            windows.map(
+              ({ daysBeforeDueDate, condition }) =>
+                sql`WHEN ${condition} THEN ${daysBeforeDueDate}::integer`,
+            ),
+            sql` `,
+          )} END`,
+          defaultEmailSettings: this.emailService.getDefaultEmailPropertiesSql(
+            userSettings.settings,
+            globalSettings.settings,
           ),
-        ),
-      )
-      .innerJoin(users, eq(users.id, studentCourses.studentId))
-      .innerJoin(userSettings, eq(userSettings.userId, users.id))
-      .leftJoin(globalSettings, isNull(globalSettings.userId))
-      .innerJoin(tenants, eq(tenants.id, users.tenantId))
-      .innerJoin(courses, eq(courses.id, groupCourses.courseId))
-      .where(
-        and(
-          eq(groupCourses.isMandatory, true),
-          isNotNull(groupCourses.dueDate),
-          dueDateCondition,
-          isNull(studentCourses.completedAt),
-          isNull(users.deletedAt),
-        ),
-      );
+        })
+        .from(groupCourses)
+        .innerJoin(groupUsers, eq(groupUsers.groupId, groupCourses.groupId))
+        .innerJoin(
+          studentCourses,
+          and(
+            eq(studentCourses.courseId, groupCourses.courseId),
+            eq(studentCourses.studentId, groupUsers.userId),
+            eq(studentCourses.status, COURSE_ENROLLMENT.ENROLLED),
+            or(
+              eq(studentCourses.enrolledByGroupId, groupCourses.groupId),
+              isNull(studentCourses.enrolledByGroupId),
+            ),
+          ),
+        )
+        .innerJoin(users, eq(users.id, studentCourses.studentId))
+        .innerJoin(userSettings, eq(userSettings.userId, users.id))
+        .leftJoin(globalSettings, isNull(globalSettings.userId))
+        .innerJoin(tenants, eq(tenants.id, users.tenantId))
+        .innerJoin(courses, eq(courses.id, groupCourses.courseId))
+        .where(
+          and(
+            eq(groupCourses.isMandatory, true),
+            isNotNull(groupCourses.dueDate),
+            dueDateCondition,
+            isNull(studentCourses.completedAt),
+            isNull(users.deletedAt),
+          ),
+        )
+        // A direct enrollee can belong to multiple mandatory groups. Remind once about the nearest due date.
+        .orderBy(users.id, courses.id, groupCourses.dueDate)
+    );
   }
 
   async findCoursesDueInWindowByLanguage(

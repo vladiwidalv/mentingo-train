@@ -51,6 +51,7 @@ export class ChatService {
             `Failed to generate message: ${
               error instanceof Error ? error.message : "Unknown error"
             }`,
+            { cause: error },
           );
         }
       },

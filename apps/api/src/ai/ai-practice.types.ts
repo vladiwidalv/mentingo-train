@@ -7,6 +7,7 @@ import type {
   aiJudgeCriteria,
   aiJudgeScoreGuidance,
   aiMentorConfigurations,
+  aiMentorPracticeSessions,
   aiMentorRoleplayConfigurations,
 } from "src/storage/schema";
 
@@ -16,6 +17,13 @@ export type { AiMentorPracticeStatus } from "@repo/shared";
 export type AiMentorPracticeJobData = {
   tenantId: UUIDType;
   sessionId: UUIDType;
+};
+
+export type AiPracticeGenerationSession = typeof aiMentorPracticeSessions.$inferSelect;
+
+export type AiPracticeGenerationAttempt = {
+  finalAttempt: boolean;
+  recoverStalled: boolean;
 };
 
 export type AiMentorPracticeGenerationInput = {
