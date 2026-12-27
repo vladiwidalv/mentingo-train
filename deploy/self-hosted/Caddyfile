@@ -1,0 +1,28 @@
+{$MT_HOST} {
+	@backend path /api /api/* /.well-known/oauth-*
+	handle @backend {
+		reverse_proxy api:3000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:8080
+	}
+}
+
+{$MT_SCORM_HOST} {
+	@delivery {
+		path /api/scorm/delivery/*
+		method GET HEAD
+	}
+	handle @delivery {
+		reverse_proxy api:3000 {
+			header_up -Cookie
+			header_up -Authorization
+			header_down -Set-Cookie
+		}
+	}
+	handle {
+		respond 404
+	}
+}

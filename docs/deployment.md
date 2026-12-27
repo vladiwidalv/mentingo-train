@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> For `vladiwidalv/mentingo-train`, start with the [self-hosted test and pilot guide](self-hosting.md). The following upstream Hetzner/AWS example is historical. Its demo credentials, CI targets and provider-specific commands are unsuitable for the pilot.
+
 This guide provides a complete walkthrough for deploying the Mentingo application. The infrastructure will be hosted on Hetzner Cloud, while AWS will be used for DNS, container image storage (ECR), and user management (IAM).
 
 ---
@@ -669,7 +672,7 @@ video library for the tenant before starting the API container.
     CORS_ORIGIN="https://<client-domain>"
     EMAIL_ADAPTER="smtp"
     DEBUG=false
-    PASSWORD=<default_password_for_seeded_accounts>
+    BOOTSTRAP_ADMIN_EMAIL=<administrator_mailbox>  # bootstrap job only
 
     # DATABASE
     DATABASE_URL="postgres://postgres:guidebook@db:5432/guidebook" # Use the password from docker-compose
@@ -711,7 +714,7 @@ video library for the tenant before starting the API container.
     SENTRY_DSN=
 
     # 32 byte base64 key (can be generate using openssl rand -base64 32)
-    MASTER_KEY=
+    MASTER_KEY=<base64_encoded_32_random_bytes>
     ```
 
     **File 2: `.env.prd.ui`**
@@ -741,17 +744,7 @@ video library for the tenant before starting the API container.
 
 #### **4.6 Database Initialization**
 
-1.  Connect to the running API container.
-    ```bash
-    docker exec -it app sh
-    ```
-2.  Inside the container, run the database migrations and seed the data.
-    ```sh
-    # Inside the 'app' container
-    npm run db:migrate
-    npm run db:seed-prod
-    ```
-3.  Type `exit` to leave the container shell.
+Use the dedicated `migrate` and `bootstrap` jobs in the [self-hosted guide](self-hosting.md) before starting the API. Supply the HTTPS origin, administrator mailbox and migration credentials only where required. The first operator requests a password reset email from the login screen. Database initialization never requires demo accounts.
 
 #### **4.7 Configure Caddy Reverse Proxy**
 

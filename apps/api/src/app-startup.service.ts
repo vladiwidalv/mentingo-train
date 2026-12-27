@@ -24,7 +24,10 @@ export class AppStartupService implements OnModuleInit {
       return;
     }
 
-    await this.databaseMigrationService.runMigrations();
+    // A dedicated migration job completes before the self-hosted API starts.
+    if (process.env.MIGRATIONS_ON_STARTUP !== "false") {
+      await this.databaseMigrationService.runMigrations();
+    }
     await this.legacySSOEnforcementBackfillService.convertLegacySSOEnforcementForAllTenants();
     await this.defaultAutomationSetupService.ensureDefaultAutomationsForAllTenants();
 

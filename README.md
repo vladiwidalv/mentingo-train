@@ -57,20 +57,24 @@
 
 ---
 
-## Quick start
+## Self-hosted installation
+
+Use [the test and pilot deployment guide](docs/self-hosting.md) for a dedicated server. It covers isolated Compose projects, HTTPS, storage, SMTP, first access and backups. These deployments use a single administrator and no demo accounts.
+
+## Quick start for local development
 
 Runs locally on macOS, Linux or Windows. Full guide: [docs/development-setup.md](docs/development-setup.md). Environment variable reference: [docs/configuration.md](docs/configuration.md).
 
-**Prerequisites:** Node.js >= 24.22 (see `.tool-versions`), pnpm 10, Docker + Docker Compose, [Caddy](https://caddyserver.com/) 2.8.4.
+**Prerequisites:** Node.js 24.22.3 (see `.tool-versions`), pnpm 10.34.9, Docker + Docker Compose, [Caddy](https://caddyserver.com/) 2.8.4.
 
 ```bash
-git clone https://github.com/Selleo/mentingo.git
-cd mentingo
+git clone https://github.com/vladiwidalv/mentingo-train.git
+cd mentingo-train
 pnpm setup:unix    # Windows: pnpm setup:win
 pnpm dev
 ```
 
-`setup` verifies tooling, configures HTTPS via Caddy, installs dependencies, writes `.env` files, starts the Docker services (PostgreSQL + pgvector, Redis, MinIO, Mailhog), runs migrations and seeds a three-tenant demo environment.
+`setup` verifies tooling, configures HTTPS via Caddy, installs dependencies, creates missing `.env` files, starts the Docker services (PostgreSQL + pgvector, Redis, RustFS, Mailhog), runs migrations and adds demo accounts only to a fresh local installation. Existing environment files, the encryption key and user accounts are preserved.
 
 Then open **https://tenant1.lms.localhost** and sign in:
 
@@ -317,7 +321,7 @@ The software is free under the MIT licence. You can run it, modify it, rebrand i
 
 ### Can I self-host Mentingo?
 
-Yes - self-hosting is the default. You need Node.js 22, PostgreSQL 16 with the pgvector extension, Redis and any S3-compatible object storage. [docs/deployment.md](docs/deployment.md) walks through a production deployment on Hetzner Cloud with AWS for DNS and container registry, but nothing ties the platform to those providers.
+See [the self-hosted guide](docs/self-hosting.md) for Docker Compose, Node.js 24.22.3, PostgreSQL 16 with pgvector, Redis, S3-compatible storage, SMTP and HTTPS.
 
 ### Can I run Mentingo without setting up servers myself?
 

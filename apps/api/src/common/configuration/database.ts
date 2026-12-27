@@ -16,7 +16,10 @@ export default registerAs("database", (): DatabaseConfig => {
   const fallbackUrl = process.env.DATABASE_URL;
   const values = {
     urlApp: process.env.LMS_DATABASE_URL || fallbackUrl,
-    urlAdmin: process.env.MIGRATOR_DATABASE_URL || fallbackUrl,
+    urlAdmin:
+      process.env.MIGRATIONS_ON_STARTUP === "false"
+        ? process.env.DB_ADMIN_URL
+        : process.env.MIGRATOR_DATABASE_URL || fallbackUrl,
   };
 
   return validateDatabaseConfig(values);

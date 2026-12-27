@@ -20,7 +20,7 @@ ARG VITE_POSTHOG_KEY
 ARG VITE_POSTHOG_HOST
 ARG VITE_TEST
 
-RUN pnpm build --filter=web
+RUN pnpm build --filter=web && find apps/web/build/client -name "*.map" -delete
 
 FROM nginx:1.27.1
 COPY ./apps/web/nginx.conf /etc/nginx/nginx.conf

@@ -8,7 +8,7 @@ Before you begin, make sure you have:
 
 - Node.js version 24.22.3, as stated in `.tool-versions`.
   - We recommend using [asdf](https://asdf-vm.com/) for version management.
-- [pnpm](https://pnpm.io/) package manager.
+- [pnpm](https://pnpm.io/) 10.34.9.
 - [Caddy](https://caddyserver.com/docs/install#homebrew-mac) v2.8.4.
 - Docker and Docker Compose.
 
@@ -37,7 +37,13 @@ The setup script will automatically:
 - Set up environment files (`.env`).
 - Start Docker containers.
 - Run database migrations.
-- Seed the database.
+- Initialize demo accounts only in a fresh local database.
+
+Existing `.env` files and encryption keys survive a rerun. Missing settings stop setup before migration. Restore the original key from backup if an installation already holds encrypted data. For an empty environment, start from the examples and generate a base64-encoded 32-byte key.
+
+`pnpm db:seed` is limited to loopback PostgreSQL, port 5432, database `guidebook`, with local tenant origins. An explicit local reset deletes the public tables' data. Only for a disposable development database, after taking any necessary backup, run `RESET_LOCAL_DATABASE=guidebook pnpm --filter api db:truncate-tables`, then `pnpm db:seed`. A partial demo seed also requires manual review before resetting. The E2E runner uses `E2E=true` and its own loopback `test_db` on port 54321. Its fixture loader resets that test database.
+
+For a separate test server or pilot use [self-hosting](self-hosting.md). Production images support only `migrate`, `bootstrap` and `server`.
 
 > [!NOTE]
 > On Linux, Caddy needs permission to bind to port 443. The script will automatically handle this, but you may be prompted for your sudo password.

@@ -64,3 +64,6 @@ experiment-runs/
 # Generated evaluation run reports (datasets/configuration remain versioned)
 /docs/langfuse/validation-*.json
 /docs/langfuse/baseline-*.json
+
+# Local secrets for the self-hosted stacks
+/deploy/self-hosted/.env.*

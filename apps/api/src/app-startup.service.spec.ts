@@ -7,6 +7,7 @@ import type { PermissionsBackfillService } from "./permissions/permissions-backf
 import type { DatabaseMigrationService } from "./storage/db/database-migration.service";
 
 describe("AppStartupService", () => {
+  const originalMigrationMode = process.env.MIGRATIONS_ON_STARTUP;
   const originalJestWorkerId = process.env.JEST_WORKER_ID;
   const originalBuildVerification = process.env.BUILD_VERIFICATION;
 
@@ -36,12 +37,15 @@ describe("AppStartupService", () => {
   );
 
   beforeEach(() => {
+    delete process.env.MIGRATIONS_ON_STARTUP;
     delete process.env.JEST_WORKER_ID;
     delete process.env.BUILD_VERIFICATION;
     jest.clearAllMocks();
   });
 
   afterAll(() => {
+    if (originalMigrationMode === undefined) delete process.env.MIGRATIONS_ON_STARTUP;
+    else process.env.MIGRATIONS_ON_STARTUP = originalMigrationMode;
     process.env.JEST_WORKER_ID = originalJestWorkerId;
     process.env.BUILD_VERIFICATION = originalBuildVerification;
   });
@@ -66,6 +70,22 @@ describe("AppStartupService", () => {
     expect(
       permissionsBackfillService.backfillMissingPermissionsForAllTenants,
     ).not.toHaveBeenCalled();
+  });
+
+  it("keeps all backfills when a dedicated job runs migrations", async () => {
+    process.env.MIGRATIONS_ON_STARTUP = "false";
+    permissionsBackfillService.backfillMissingPermissionsForAllTenants.mockResolvedValue({
+      insertedCount: 0,
+      tenantCount: 1,
+    });
+    await service.onModuleInit();
+    expect(databaseMigrationService.runMigrations).not.toHaveBeenCalled();
+    expect(
+      legacySSOEnforcementBackfill.convertLegacySSOEnforcementForAllTenants,
+    ).toHaveBeenCalled();
+    expect(automations.ensureDefaultAutomationsForAllTenants).toHaveBeenCalled();
+    expect(permissionsBackfillService.backfillMissingPermissionsForAllTenants).toHaveBeenCalled();
+    expect(gamification.ensurePredefinedAchievementsForAllTenants).toHaveBeenCalled();
   });
 
   it("runs migrations before permission backfill", async () => {

@@ -1,0 +1,147 @@
+x-database: &database
+  NODE_ENV: production
+  TZ: UTC
+  DATABASE_URL: postgresql://lms_app_user:${MT_RUNTIME_PASSWORD:?}@db:5432/mentingo
+  LMS_DATABASE_URL: postgresql://lms_app_user:${MT_RUNTIME_PASSWORD:?}@db:5432/mentingo
+  CORS_ORIGIN: https://${MT_HOST:?}
+
+x-api-image: &api
+  image: mentingo-train-api:${MT_TAG:?}
+  init: true
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: mentingo
+      POSTGRES_PASSWORD: ${MT_PG_PASSWORD:?}
+      MT_OPS_PASSWORD: ${MT_OPS_PASSWORD:?}
+      MT_ADMIN_PASSWORD: ${MT_ADMIN_PASSWORD:?}
+      MT_RUNTIME_PASSWORD: ${MT_RUNTIME_PASSWORD:?}
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ./postgres.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d mentingo"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDISCLI_AUTH: ${MT_REDIS_PASSWORD:?}
+    command: ["sh", "-ec", 'exec redis-server --appendonly yes --requirepass "$$REDISCLI_AUTH"']
+    volumes:
+      - queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    <<: *api
+    environment:
+      <<: *database
+      MIGRATOR_DATABASE_URL: postgresql://mentingo_admin:${MT_ADMIN_PASSWORD:?}@db:5432/mentingo
+    pull_policy: never
+    command: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  bootstrap:
+    <<: *api
+    environment:
+      <<: *database
+      MIGRATOR_DATABASE_URL: postgresql://mentingo_admin:${MT_ADMIN_PASSWORD:?}@db:5432/mentingo
+      BOOTSTRAP_ADMIN_EMAIL: ${MT_ADMIN_EMAIL:?}
+    pull_policy: never
+    command: ["bootstrap"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    <<: *api
+    build:
+      context: ../..
+      dockerfile: api.Dockerfile
+    volumes:
+      - ./ready.cjs:/app/ready.cjs:ro
+    environment:
+      <<: *database
+      MIGRATIONS_ON_STARTUP: "false"
+      DB_ADMIN_URL: postgresql://mentingo_ops:${MT_OPS_PASSWORD:?}@db:5432/mentingo
+      PORT: "3000"
+      SCORM_CONTENT_ORIGIN: https://${MT_SCORM_HOST:?}
+      REDIS_URL: redis://:${MT_REDIS_PASSWORD:?}@redis:6379/0
+      MASTER_KEY: ${MT_MASTER_KEY:?}
+      JWT_SECRET: ${MT_JWT_SECRET:?}
+      JWT_REFRESH_SECRET: ${MT_JWT_REFRESH_SECRET:?}
+      JWT_EXPIRATION_TIME: 24h
+      ANALYTICS_SECRET: ${MT_ANALYTICS_SECRET:?}
+      EMAIL_ADAPTER: smtp
+      SMTP_HOST: ${MT_SMTP_HOST:?}
+      SMTP_PORT: ${MT_SMTP_PORT:?}
+      SMTP_USER: "${MT_SMTP_USER:?}"
+      SMTP_PASSWORD: "${MT_SMTP_PASSWORD:?}"
+      SMTP_EMAIL_FROM: ${MT_SMTP_FROM:?}
+      S3_ENDPOINT: ${MT_S3_ENDPOINT:?}
+      S3_REGION: ${MT_S3_REGION:?}
+      S3_BUCKET_NAME: ${MT_S3_BUCKET:?}
+      S3_ACCESS_KEY_ID: ${MT_S3_KEY:?}
+      S3_SECRET_ACCESS_KEY: ${MT_S3_SECRET:?}
+      HELPDESK_ENABLED: "false"
+      DEV_USER_SWITCHER: "false"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "/app/ready.cjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+    restart: unless-stopped
+
+  web:
+    image: mentingo-train-web:${MT_TAG:?}
+    build:
+      context: ../..
+      dockerfile: web.Dockerfile
+      args:
+        VITE_API_URL: https://${MT_HOST:?}
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      MT_HOST: ${MT_HOST:?}
+      MT_SCORM_HOST: ${MT_SCORM_HOST:?}
+    ports:
+      - "${MT_BIND:?}:80:80"
+      - "${MT_BIND:?}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy-config:/config
+    depends_on:
+      web:
+        condition: service_started
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pg:
+  queue:
+  certificates:
+  proxy-config:
